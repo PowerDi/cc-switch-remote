@@ -104,7 +104,7 @@ export function runSettingsWorkflow(env = process.env) {
   const upstreamDir = path.join(testHome, ".cc-switch");
   const upstreamSettings = path.join(upstreamDir, "settings.json");
   fs.mkdirSync(upstreamDir, { recursive: true });
-  fs.writeFileSync(upstreamSettings, "upstream-settings-sentinel");
+  fs.writeFileSync(upstreamSettings, JSON.stringify({ upstreamSentinel: true }));
   const upstreamBefore = sha256(upstreamSettings);
 
   const resolvedConfig = runHelper(
