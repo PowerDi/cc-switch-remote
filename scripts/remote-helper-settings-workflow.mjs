@@ -239,7 +239,11 @@ export function runSettingsWorkflow(env = process.env) {
   }
 
   const beforeFailure = sha256(settingsPath);
-  fs.chmodSync(expectedConfigDir, 0o500);
+  // Windows chmod cannot make a directory unwritable. Mark the destination
+  // file read-only there so atomic replacement fails without changing its bytes.
+  const failurePath = process.platform === "win32" ? settingsPath : expectedConfigDir;
+  const originalMode = fs.statSync(failurePath).mode & 0o777;
+  fs.chmodSync(failurePath, process.platform === "win32" ? 0o400 : 0o500);
   let failedSave;
   try {
     failedSave = runHelper(
@@ -252,7 +256,7 @@ export function runSettingsWorkflow(env = process.env) {
       env,
     );
   } finally {
-    fs.chmodSync(expectedConfigDir, 0o700);
+    fs.chmodSync(failurePath, originalMode);
   }
   if (failedSave.ok || sha256(settingsPath) !== beforeFailure) {
     throw new Error("failed settings save did not preserve the previous file");

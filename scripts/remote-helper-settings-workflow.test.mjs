@@ -66,7 +66,7 @@ test("helper workflow rejects a symlink test-home alias before spawning", () => 
   const realHome = createIsolatedHelperTestHome("task7-symlink");
   const alias = `${realHome}-alias`;
   try {
-    fs.symlinkSync(realHome, alias, "dir");
+    fs.symlinkSync(realHome, alias, process.platform === "win32" ? "junction" : "dir");
     assert.throws(
       () =>
         assertIsolatedHelperTestHome({
@@ -76,7 +76,8 @@ test("helper workflow rejects a symlink test-home alias before spawning", () => 
       /symlink|real path/,
     );
   } finally {
-    fs.rmSync(alias, { force: true });
+    // Unlink only the alias; rmSync treats Windows directory links as directories.
+    if (fs.existsSync(alias)) fs.unlinkSync(alias);
     fs.rmSync(realHome, { recursive: true, force: true });
   }
 });
