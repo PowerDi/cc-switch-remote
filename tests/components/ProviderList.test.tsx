@@ -1305,6 +1305,49 @@ describe("ProviderList Component", () => {
     secret: { password: "secret" },
   };
 
+  it.each([
+    "zcode",
+    "claude-desktop",
+    "agy",
+    "dsh",
+    "kimi",
+    "copilot",
+    "workbuddy",
+    "codebuddy",
+    "qoder",
+  ] as const)(
+    "opens remote %s configs without switching or starting a local tool",
+    async (appId) => {
+      setRemoteProfiles([remoteProfile]);
+      const provider = createProvider({
+        id: "fixture",
+        name: "Remote fixture",
+      });
+      useDragSortMock.mockReturnValue({
+        sortedProviders: [provider],
+        sensors: [],
+        handleDragEnd: vi.fn(),
+      });
+      const onEdit = vi.fn();
+      renderWithQueryClient(
+        <ProviderList
+          {...baseProps}
+          appId={appId}
+          target={remoteTarget}
+          providers={{ fixture: provider }}
+          onEdit={onEdit}
+        />,
+      );
+      fireEvent.click(await screen.findByTestId("edit-fixture"));
+      expect(onEdit).toHaveBeenCalledWith(provider);
+      expect(lastProps("fixture")).toMatchObject({
+        target: remoteTarget,
+        presentation: { buttons: [], editOnly: true },
+      });
+      expect(lastProps("fixture")?.dragHandleProps).toBeUndefined();
+    },
+  );
+
   it("imports the current config against the remote target from the empty state", async () => {
     setRemoteProfiles([remoteProfile]);
     setProviders("claude", {});

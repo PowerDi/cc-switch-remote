@@ -4567,6 +4567,7 @@
     "plugins": "Плагины"
   },
   "appsPage": {
+    "providerConfigOnly": "Только настройки провайдера",
     "showInSidebar": "Показывать {{name}} в боковой панели",
     "lastChecked": "Последняя проверка {{time}}",
     "neverChecked": "Обновления ещё не проверялись",

@@ -4569,6 +4569,7 @@
     "plugins": "플러그인"
   },
   "appsPage": {
+    "providerConfigOnly": "공급자 설정만",
     "showInSidebar": "사이드바에 {{name}} 표시",
     "lastChecked": "마지막 확인 {{time}}",
     "neverChecked": "아직 업데이트를 확인하지 않았습니다.",

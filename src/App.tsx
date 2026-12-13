@@ -151,6 +151,8 @@ import { RemoteSessionPasswordDialog } from "@/components/remote/RemoteSessionPa
 import {
   getManagementTargetKey,
   isRemoteAppSupported,
+  isRemoteConfigOnlyApp,
+  isRemoteProviderAppSupported,
   isRemoteSafeView,
 } from "@/lib/managementTarget";
 import { isRemotePasswordRequiredError } from "@/utils/errorUtils";
@@ -412,6 +414,14 @@ function App() {
   const useAppWindowControls =
     isWindows() || (isLinux() && (settingsData?.useAppWindowControls ?? false));
   const ompSupported = useTargetCapability(managementTarget, "omp");
+  const configSupported = useTargetCapability(
+    managementTarget,
+    "provider-config-v4",
+  );
+  const configOnly = isRemoteTarget && isRemoteConfigOnlyApp(activeApp);
+  const providersSupported =
+    !isRemoteTarget ||
+    isRemoteProviderAppSupported(activeApp, ompSupported, configSupported);
   const piNativeStateSupported = useTargetCapability(
     managementTarget,
     "pi-native-state",
@@ -424,7 +434,11 @@ function App() {
         ? (Object.fromEntries(
             APP_IDS.map((app) => [
               app,
-              isRemoteAppSupported(app, ompSupported) &&
+              isRemoteProviderAppSupported(
+                app,
+                ompSupported,
+                configSupported,
+              ) &&
                 (activeRemoteSettings?.visibleApps?.[app] ??
                   DEFAULT_VISIBLE_APPS[app]),
             ]),
@@ -433,6 +447,7 @@ function App() {
     [
       activeRemoteProfile,
       ompSupported,
+      configSupported,
       activeRemoteSettings?.visibleApps,
       settingsData?.visibleApps,
     ],
@@ -557,7 +572,7 @@ function App() {
 
   const { isRunning: isProxyRunning, takeoverStatus } =
     useProxyStatus(managementTarget);
-  const modeAppId = isModeAppId(activeApp) ? activeApp : null;
+  const modeAppId = !configOnly && isModeAppId(activeApp) ? activeApp : null;
   // 换了应用、新面板还没报上来时为 undefined：表单按应用实际生效的模式
   const currentModeView =
     providerModeView?.app === activeApp ? providerModeView.view : undefined;
@@ -591,7 +606,7 @@ function App() {
     refetch,
     error: providerLoadError,
   } = useProvidersQuery(activeApp, {
-    enabled: !isRemoteTarget || isRemoteAppSupported(activeApp, ompSupported),
+    enabled: providersSupported,
     isProxyRunning: currentAppUsesProxy && isProxyRunning,
     target: managementTarget,
   });
@@ -1823,7 +1838,7 @@ function App() {
                 </Button>
               </HoverTip>
             )}
-          {currentView === "providers" && (
+          {currentView === "providers" && providersSupported && (
             <Button
               variant="solid"
               size="regular"
@@ -1836,7 +1851,7 @@ function App() {
           {currentView === "hermesMemory" && (
             <HermesMemorySaveButton target={managementTarget} />
           )}
-          {appMenu}
+          {!configOnly && appMenu}
         </>
       }
     />
@@ -1901,8 +1916,7 @@ function App() {
   };
 
   const renderProviderList = () => {
-    if (isRemoteTarget && !isRemoteAppSupported(activeApp, ompSupported))
-      return null;
+    if (!providersSupported) return null;
     // 模式行（直连 / 路由 / 聚合）本机与远端共用同一套 UI 与逻辑：远端经 helper 的
     // app-mode 命令读写那台主机的模式状态（旧 helper 没有该能力时面板自己给说明）。
     // 本机专属的部分仍然只在 local 传：启动接管失败提示、托盘驱动的「需要路由」请求。
@@ -2332,7 +2346,7 @@ function App() {
 
       {!isRemoteTarget && <AutoUpdatePrompt />}
       <AddProviderDialog
-        open={isAddOpen}
+        open={isAddOpen && providersSupported}
         onOpenChange={setIsAddOpen}
         appId={activeApp}
         onSubmit={addProvider}
@@ -2341,7 +2355,7 @@ function App() {
       />
 
       <EditProviderDialog
-        open={Boolean(editingProvider)}
+        open={Boolean(editingProvider) && providersSupported}
         provider={effectiveEditingProvider}
         onOpenChange={(open) => {
           if (!open) {

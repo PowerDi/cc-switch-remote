@@ -1700,6 +1700,7 @@ fn parse_remote_capability(value: &str) -> Option<RemoteCapability> {
         "opencode-default-model" => Some(RemoteCapability::OpencodeDefaultModel),
         "usage-first-date" => Some(RemoteCapability::UsageFirstDate),
         "provider-editor" => Some(RemoteCapability::ProviderEditor),
+        "provider-config-v4" => Some(RemoteCapability::ProviderConfigV4),
         "app-mode" => Some(RemoteCapability::AppMode),
         "universal-providers" => Some(RemoteCapability::UniversalProviders),
         "routing-config" => Some(RemoteCapability::RoutingConfig),

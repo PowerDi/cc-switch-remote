@@ -6221,8 +6221,16 @@ impl ProviderService {
         state: &AppState,
         app_type: AppType,
     ) -> Result<IndexMap<String, Provider>, AppError> {
+        Self::list_with_accounts(state, app_type, true)
+    }
+
+    pub(crate) fn list_with_accounts(
+        state: &AppState,
+        app_type: AppType,
+        include_accounts: bool,
+    ) -> Result<IndexMap<String, Provider>, AppError> {
         if app_type == AppType::Qoder {
-            return qoder::list(state);
+            return qoder::list(state, include_accounts);
         }
         let _native_guard = lock_native_provider_operations(state, &app_type);
         if app_type == AppType::Dsh {
@@ -6259,12 +6267,25 @@ impl ProviderService {
                     return Ok(state.db.get_provider_rows(&app_type)?.readable);
                 }
             };
-            let nicknames = if app_type == AppType::Kimi {
+            let nicknames = if app_type == AppType::Kimi && include_accounts {
                 crate::services::kimi_oauth::account_nicknames()
             } else {
                 Default::default()
             };
+            if app_type == AppType::Kimi && !include_accounts {
+                saved.retain(|id, row| {
+                    !crate::kimi_config::is_official_provider(
+                        native.get(id).unwrap_or(&row.settings_config),
+                    )
+                });
+            }
             for (id, config) in &native {
+                if app_type == AppType::Kimi
+                    && !include_accounts
+                    && crate::kimi_config::is_official_provider(config)
+                {
+                    continue;
+                }
                 if !saved.contains_key(id) {
                     let name = config.get("name").and_then(Value::as_str).unwrap_or(id);
                     saved.insert(
@@ -6391,7 +6412,7 @@ impl ProviderService {
     /// 对于累加模式应用（OpenCode, OpenClaw），不存在"当前供应商"概念，直接返回空字符串。
     pub fn current(state: &AppState, app_type: AppType) -> Result<String, AppError> {
         if app_type == AppType::Qoder {
-            return qoder::current();
+            return qoder::current(true);
         }
         if app_type == AppType::Kimi {
             return crate::kimi_config::current_provider();
@@ -6629,7 +6650,7 @@ impl ProviderService {
         }
 
         // 累加式写 live 失败（如配置文件解析不了）时要撤回这一行，先记下原来的
-        let existing_row = if app_type.spec().additive {
+        let existing_row = if app_type.spec().additive || app_type == AppType::ClaudeDesktop {
             state.db.get_provider_by_id(&provider.id, &app_type)?
         } else {
             None
@@ -6693,12 +6714,19 @@ impl ProviderService {
                     if !crate::mode::current::is_proxy(&app_type)
                         && !crate::claude_desktop_config::needs_routing(&provider)
                     {
-                        crate::claude_desktop_config::write_direct(
+                        let written = crate::claude_desktop_config::write_direct(
                             state.db.as_ref(),
                             crate::mode::state::op::SWITCH,
                             Some(&provider),
                             crate::mode::state::PendingTarget::pointer(Some(provider.id.clone())),
-                        )?;
+                        );
+                        return Self::keep_row_if_written(
+                            state,
+                            &app_type,
+                            &provider.id,
+                            existing_row.as_ref(),
+                            written,
+                        );
                     }
                     return Ok(true);
                 }
@@ -7357,14 +7385,6 @@ impl ProviderService {
                 );
             }
 
-            // WorkBuddy's write can be refused (a model ID owned by someone else in
-            // models.json) without touching the file: write it first so a refusal
-            // leaves the saved row unchanged too.
-            if app_type == AppType::WorkBuddy && live_config_managed {
-                write_live_for_state(state, &app_type, &provider)?;
-                state.db.save_provider(&app_type, &provider)?;
-                return Ok(true);
-            }
             if app_type == AppType::OpenCode {
                 return Self::update_opencode(
                     state,
@@ -7381,7 +7401,17 @@ impl ProviderService {
             if !live_config_managed {
                 return Ok(true);
             }
-            write_live_for_state(state, &app_type, &provider)?;
+            let written = write_live_for_state(state, &app_type, &provider);
+            if matches!(app_type, AppType::ZCode | AppType::WorkBuddy) {
+                return Self::keep_row_if_written(
+                    state,
+                    &app_type,
+                    &provider.id,
+                    existing_provider.as_ref(),
+                    written,
+                );
+            }
+            written?;
             return Ok(true);
         }
 
@@ -7423,7 +7453,19 @@ impl ProviderService {
                 &app_type,
                 &provider,
                 existing_provider.as_ref(),
-            )?;
+            );
+            let outcome = match outcome {
+                Err(error) if app_type == AppType::ClaudeDesktop => {
+                    return Self::keep_row_if_written(
+                        state,
+                        &app_type,
+                        &provider.id,
+                        existing_provider.as_ref(),
+                        Err(error),
+                    );
+                }
+                other => other?,
+            };
             if outcome == LiveSyncOutcome::WroteLive {
                 // MCP is stored in the database and projected after a successful
                 // live write. Keep the failure best-effort so the provider save

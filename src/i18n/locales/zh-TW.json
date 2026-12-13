@@ -4624,6 +4624,7 @@
     "plugins": "外掛"
   },
   "appsPage": {
+    "providerConfigOnly": "僅供應商設定",
     "showInSidebar": "在側欄顯示 {{name}}",
     "lastChecked": "上次檢查 {{time}}",
     "neverChecked": "還沒檢查過更新",

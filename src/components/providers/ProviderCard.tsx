@@ -315,11 +315,12 @@ export function ProviderCard({
     appId === "agy" && isOfficial && !provider.meta?.usage_script;
   // 绑了账号的官方卡（Codex / Claude / Grok）默认查额度，和 Kimi、agy 的账号卡一样（同托盘）
   const usageEnabled =
-    provider.meta?.usage_script?.enabled ??
-    (isBoundCodexOfficial ||
-      Boolean(claudeBoundAccountId) ||
-      Boolean(grokBoundAccountId) ||
-      agyOfficialDefaultsOn);
+    !presentation.editOnly &&
+    (provider.meta?.usage_script?.enabled ??
+      (isBoundCodexOfficial ||
+        Boolean(claudeBoundAccountId) ||
+        Boolean(grokBoundAccountId) ||
+        agyOfficialDefaultsOn));
   const supportsOfficialSubscription =
     isOfficial && appHas(appId, "officialSubscription");
   const isOfficialSubscriptionUsage =
@@ -353,6 +354,7 @@ export function ProviderCard({
     (provider.meta?.usage_script?.enabled ??
       Boolean(resolveManagedAccountId(provider.meta, "github_copilot")));
   const isCopilot =
+    !presentation.editOnly &&
     appId !== "copilot" &&
     (provider.meta?.providerType === PROVIDER_TYPES.GITHUB_COPILOT ||
       provider.meta?.usage_script?.templateType === "github_copilot");

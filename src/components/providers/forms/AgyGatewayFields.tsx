@@ -295,6 +295,7 @@ export function agyGatewayToSettings(
 }
 
 interface AgyGatewayFieldsProps {
+  configOnly?: boolean;
   value: AgyGatewayDraft;
   onChange: (value: AgyGatewayDraft) => void;
   apiKey: string;
@@ -306,6 +307,7 @@ interface AgyGatewayFieldsProps {
  * / `caCertPath`。网关只认模型 ID，不认 agy 清单里的显示名，所以取模型列表直接问接口。
  */
 export function AgyGatewayFields({
+  configOnly = false,
   value,
   onChange,
   apiKey,
@@ -474,14 +476,16 @@ export function AgyGatewayFields({
             </HelpTip>
           </div>
           <div className="flex gap-2">
-            <FetchedModelPicker
-              models={fetchedModels}
-              configuredModelIds={agyModelIds(value)}
-              onApply={applyFetchedModels}
-              onFetch={handleFetch}
-              isFetching={isFetching}
-              metadataSource={{ baseUrl: metadataBaseUrl }}
-            />
+            {!configOnly && (
+              <FetchedModelPicker
+                models={fetchedModels}
+                configuredModelIds={agyModelIds(value)}
+                onApply={applyFetchedModels}
+                onFetch={handleFetch}
+                isFetching={isFetching}
+                metadataSource={{ baseUrl: metadataBaseUrl }}
+              />
+            )}
             <Button
               type="button"
               variant="outline"
@@ -532,7 +536,7 @@ export function AgyGatewayFields({
                       }
                       onBlur={(event) => {
                         const id = event.target.value.trim();
-                        if (id) fillRow(row.rowId, id);
+                        if (id && !configOnly) fillRow(row.rowId, id);
                       }}
                       placeholder="gemini-3.8-flash"
                       aria-label={t("provider.form.agy.models")}

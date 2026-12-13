@@ -7,6 +7,7 @@ interface AgyConfigEditorProps {
   value: string;
   onChange: (value: string) => void;
   error?: string;
+  readOnly?: boolean;
 }
 
 /**
@@ -17,6 +18,7 @@ export function AgyConfigEditor({
   value,
   onChange,
   error,
+  readOnly = false,
 }: AgyConfigEditorProps) {
   const { t } = useTranslation();
   const isDarkMode = useDarkMode();
@@ -30,15 +32,20 @@ export function AgyConfigEditor({
         >
           {t("provider.form.agy.configJson")}
         </label>
-        <HelpTip title={t("provider.form.agy.configJson")}>
-          {t("provider.form.agy.configJsonHelp")}
-        </HelpTip>
+        {!readOnly && (
+          <HelpTip title={t("provider.form.agy.configJson")}>
+            {t("provider.form.agy.configJsonHelp")}
+          </HelpTip>
+        )}
       </div>
       {/* 改了不保存、要重启这类后果留在页面上，不进「?」 */}
-      <p className="text-xs text-fg-2">
-        {t("provider.form.agy.keyFieldsHint")}
-      </p>
+      {!readOnly && (
+        <p className="text-xs text-fg-2">
+          {t("provider.form.agy.keyFieldsHint")}
+        </p>
+      )}
       <JsonEditor
+        readOnly={readOnly}
         value={value}
         onChange={onChange}
         darkMode={isDarkMode}

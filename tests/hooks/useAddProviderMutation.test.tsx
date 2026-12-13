@@ -78,6 +78,52 @@ beforeEach(() => {
 });
 
 describe("useAddProviderMutation", () => {
+  it.each([
+    "copilot",
+    "dsh",
+    "codebuddy",
+    "workbuddy",
+    "qoder",
+    "zcode",
+  ] as const)("uses the native %s key on the selected host", async (app) => {
+    const remoteTarget = {
+      type: "remote" as const,
+      profile: {
+        id: "remote-host",
+        name: "Remote Host",
+        host: "192.168.1.20",
+        port: 22,
+        username: "root",
+        authMethod: { type: "password" as const },
+        helperPath: "~/.local/bin/cc-switch-remote-helper",
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      secret: { password: "secret" },
+    };
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(
+      () => useAddProviderMutation(app, remoteTarget),
+      { wrapper },
+    );
+    await act(async () =>
+      result.current.mutateAsync({
+        name: "Model",
+        providerKey: "model-native-id",
+        settingsConfig: {},
+        addToLive: true,
+      }),
+    );
+    expect(apiMocks.add).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "model-native-id" }),
+      app,
+      true,
+      remoteTarget,
+      undefined,
+    );
+    expect(apiMocks.updateTrayMenu).not.toHaveBeenCalled();
+  });
+
   it("adds an agy profile without silently activating it", async () => {
     const { wrapper } = createWrapper();
     const { result } = renderHook(() => useAddProviderMutation("agy"), {

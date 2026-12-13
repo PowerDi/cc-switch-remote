@@ -34,6 +34,34 @@ const remoteApps = new Set<AppId>([
   "pi",
   "mcode",
 ]);
+const configOnlyApps = new Set<AppId>([
+  "claude-desktop",
+  "kimi",
+  "agy",
+  "dsh",
+  "copilot",
+  "workbuddy",
+  "codebuddy",
+  "zcode",
+  "qoder",
+]);
+
+export function isRemoteConfigOnlyApp(app: AppId): boolean {
+  return configOnlyApps.has(app);
+}
+
+// Keep provider editing separate from tools, prompts, MCP and sessions.
+export function isRemoteProviderAppSupported(
+  app: AppId,
+  ompSupported: boolean,
+  configSupported: boolean,
+) {
+  return (
+    isRemoteAppSupported(app, ompSupported) ||
+    (configSupported && isRemoteConfigOnlyApp(app))
+  );
+}
+
 export function isRemoteAppSupported(app: AppId, ompSupported: boolean) {
   return app === "omp" ? ompSupported : remoteApps.has(app);
 }

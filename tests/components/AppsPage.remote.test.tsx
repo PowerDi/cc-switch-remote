@@ -192,6 +192,21 @@ describe("AppsPage management target", () => {
     expect(screen.queryByText("Claude Desktop")).not.toBeInTheDocument();
   });
 
+  it("offers only visibility for custom configuration apps on supported helpers", async () => {
+    remoteApiMocks.checkHealth.mockResolvedValue({
+      reachable: true,
+      helperInstalled: true,
+      capabilities: ["tools", "providers", "provider-config-v4"],
+    });
+    renderApps(remoteTarget);
+    expect(await screen.findByText("Claude Desktop")).toBeInTheDocument();
+    expect(screen.getAllByText("appsPage.providerConfigOnly")).toHaveLength(9);
+    expect(
+      remoteApiMocks.getToolVersions.mock.calls.flatMap((call) => call[1]),
+    ).not.toContain("kimi");
+    expect(localApi.getToolVersions).not.toHaveBeenCalled();
+  });
+
   it("gates Oh My Pi until the selected helper advertises support", async () => {
     renderApps(remoteTarget);
     await waitFor(() =>

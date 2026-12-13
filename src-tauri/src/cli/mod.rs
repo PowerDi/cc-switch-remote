@@ -20,6 +20,223 @@ pub fn run(args: &[String]) -> Value {
 mod tests {
     use super::*;
 
+    #[test]
+    #[serial_test::serial]
+    fn provider_config_v4_roundtrip() {
+        use crate::test_support::{EnvVars, TestHome};
+        use serde_json::json;
+        let home = TestHome::new();
+        let root = home.path();
+        let _env = EnvVars::new()
+            .set("LOCALAPPDATA", root)
+            .set("XDG_CONFIG_HOME", root)
+            .remove("KIMI_CODE_HOME")
+            .remove("COPILOT_HOME")
+            .remove("COPILOT_PROVIDERS_CONFIG")
+            .remove("DSH_HOME")
+            .remove("CODEBUDDY_CONFIG_DIR")
+            .remove("WORKBUDDY_CONFIG_DIR")
+            .remove("WORKBUDDY_AI_CONFIG_DIR")
+            .remove("QODER_CONFIG_DIR")
+            .remove("QODERCN_CONFIG_DIR");
+        let call =
+            |args: &[&str]| run_command(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(call(&["status"])["data"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("provider-config-v4")));
+        let url = "https://old.example.test/v1";
+        let secret = "fixture-private-key";
+        let cases = [
+            (
+                "kimi",
+                json!({"provider":{"type":"openai","base_url":url,"api_key":secret},"models":{"demo":{"model":"demo","max_context_size":8192}}}),
+                "/provider/base_url",
+            ),
+            (
+                "agy",
+                json!({"env":{"GOOGLE_GEMINI_BASE_URL":url,"GEMINI_API_KEY":secret}}),
+                "/env/GOOGLE_GEMINI_BASE_URL",
+            ),
+            (
+                "claude-desktop",
+                json!({"env":{"ANTHROPIC_BASE_URL":url,"ANTHROPIC_AUTH_TOKEN":secret}}),
+                "/env/ANTHROPIC_BASE_URL",
+            ),
+            (
+                "copilot",
+                json!({"provider":{"baseUrl":url,"apiKey":secret,"type":"openai","wireApi":"completions"},"models":[{"id":"demo","maxContextWindowTokens":8192,"maxOutputTokens":2048}]}),
+                "/provider/baseUrl",
+            ),
+            (
+                "workbuddy",
+                json!({"vendor":"Demo","apiKey":secret,"url":url,"models":[{"id":"demo","name":"Demo"}]}),
+                "/url",
+            ),
+            (
+                "codebuddy",
+                json!({"url":url,"apiKey":secret,"name":"Demo"}),
+                "/url",
+            ),
+            (
+                "zcode",
+                json!({"kind":"openai","options":{"baseURL":url,"apiKey":secret},"models":{"demo":{}}}),
+                "/options/baseURL",
+            ),
+            (
+                "qoder",
+                json!({"protocol":"openai-responses","baseUrl":url,"apiKey":secret,"model":"demo","models":[{"model":"demo"}]}),
+                "/baseUrl",
+            ),
+            (
+                "dsh",
+                json!({"api":"openai-responses","options":{"baseURL":url,"apiKey":secret},"models":{"demo":{"name":"Demo","limit":{"context":8192,"output":2048}}}}),
+                "/options/baseURL",
+            ),
+        ];
+        for (app, settings, path) in cases {
+            let ok = |args: &[&str]| {
+                let response = call(args);
+                assert_eq!(response["ok"], true, "{app} {}: {response}", args[1]);
+                assert!(
+                    !response.to_string().contains(secret),
+                    "{app} leaked credentials"
+                );
+                response["data"].clone()
+            };
+            let mut row =
+                json!({"id":"fixture","name":"Demo","category":"custom","settingsConfig":settings});
+            if app == "agy" {
+                let view = ok(&["providers", "editor-view", app, &settings.to_string(), "{}"]);
+                row["settingsConfig"]["liveConfig"] = view["settings"]["liveConfig"].clone();
+                ok(&[
+                    "providers",
+                    "add-editor",
+                    app,
+                    &row.to_string(),
+                    "true",
+                    &json!({"base":view["settings"]}).to_string(),
+                ]);
+            } else {
+                ok(&["providers", "add", app, &row.to_string(), "true"]);
+            }
+            let mut edit = ok(&["providers", "list", app])["fixture"].clone();
+            assert!(edit.to_string().contains("[redacted]"), "{app}: {edit}");
+            if app == "copilot" {
+                assert_eq!(
+                    edit["settingsConfig"]["models"][0]["maxContextWindowTokens"],
+                    8192
+                );
+            }
+            let changed = "https://new.example.test/v1";
+            if app == "agy" {
+                let view = ok(&[
+                    "providers",
+                    "editor-view",
+                    app,
+                    &edit["settingsConfig"].to_string(),
+                    r#"{"providerId":"fixture"}"#,
+                ]);
+                edit["settingsConfig"] = view["settings"].clone();
+                edit["settingsConfig"]["liveConfig"]["userSettings"] = json!({"theme":"dark"});
+                *edit["settingsConfig"].pointer_mut(path).unwrap() = json!(changed);
+                ok(&[
+                    "providers",
+                    "update-editor",
+                    app,
+                    &edit.to_string(),
+                    "-",
+                    &json!({"base":view["settings"]}).to_string(),
+                ]);
+                let live =
+                    std::fs::read_to_string(crate::agy_config::gateway_config_path()).unwrap();
+                assert!(
+                    live.contains("dark") && live.contains(secret) && !live.contains("[redacted]")
+                );
+            } else {
+                *edit["settingsConfig"].pointer_mut(path).unwrap() = json!(changed);
+                ok(&["providers", "update", app, &edit.to_string(), "-"]);
+            }
+            let saved = ok(&["providers", "state", app])["providers"]["fixture"].clone();
+            assert_eq!(
+                saved["settingsConfig"].pointer(path),
+                Some(&json!(changed)),
+                "{app}"
+            );
+            let db_row = || {
+                crate::Database::init()
+                    .unwrap()
+                    .get_provider_by_id("fixture", &app.parse().unwrap())
+                    .unwrap()
+                    .unwrap()
+                    .settings_config
+            };
+            let before = db_row();
+            assert!(
+                before.to_string().contains(secret) && !before.to_string().contains("[redacted]"),
+                "{app}"
+            );
+            let live_path = match app {
+                "kimi" => crate::kimi_config::config_path(),
+                "agy" => crate::agy_config::gateway_config_path(),
+                "claude-desktop" => crate::claude_desktop_config::get_config_library_path()
+                    .unwrap()
+                    .join(format!("{}.json", crate::claude_desktop_config::PROFILE_ID)),
+                "copilot" => crate::copilot_config::providers_path(),
+                "workbuddy" => crate::workbuddy_config::config_path(),
+                "codebuddy" => crate::codebuddy_config::config_path(),
+                "zcode" => crate::zcode_config::get_zcode_provider_config_path(),
+                "qoder" => crate::qoder_config::data_dir(crate::qoder_config::current_edition())
+                    .join("settings.json"),
+                "dsh" => crate::dsh_config::config_path(),
+                _ => unreachable!(),
+            };
+            assert!(live_path.starts_with(root), "{app}");
+            let live = std::fs::read_to_string(&live_path).unwrap();
+            assert!(
+                live.contains("new.example.test") && !live.contains("[redacted]"),
+                "{app} live config"
+            );
+            let credentials = if app == "dsh" {
+                std::fs::read_to_string(crate::dsh_config::credentials_path()).unwrap()
+            } else {
+                live.clone()
+            };
+            assert!(credentials.contains(secret), "{app} live credentials");
+            let mut official = saved.clone();
+            official["category"] = json!("official");
+            assert_eq!(
+                call(&["providers", "update", app, &official.to_string(), "-"])["ok"],
+                false,
+                "{app}"
+            );
+            let mut invalid = saved.clone();
+            invalid["settingsConfig"]["unexpectedApiKey"] = json!("[redacted]");
+            assert_eq!(
+                call(&["providers", "update", app, &invalid.to_string(), "-"])["ok"],
+                false,
+                "{app}"
+            );
+            assert_eq!(db_row(), before, "{app}");
+            assert_eq!(std::fs::read_to_string(&live_path).unwrap(), live);
+            if app == "zcode" {
+                let mut incompatible: Value = serde_json::from_str(&live).unwrap();
+                incompatible["schemaVersion"] = json!(99);
+                std::fs::write(&live_path, incompatible.to_string()).unwrap();
+                let mut rejected = saved;
+                *rejected["settingsConfig"].pointer_mut(path).unwrap() = json!(url);
+                let result = call(&["providers", "update", app, &rejected.to_string(), "-"]);
+                assert_eq!(result["ok"], false);
+                assert!(result.to_string().contains("schemaVersion"));
+                assert_eq!(db_row(), before);
+                assert_eq!(
+                    std::fs::read_to_string(&live_path).unwrap(),
+                    incompatible.to_string()
+                );
+            }
+        }
+    }
+
     struct EnvVarGuard {
         key: &'static str,
         previous: Option<std::ffi::OsString>,

@@ -310,6 +310,30 @@ fn merge_redacted_secret_values(existing: &Value, incoming: &mut Value) {
     }
 }
 
+pub(crate) fn has_unresolved_provider_secret(app: &AppType, row: &Provider) -> bool {
+    // The agy editor projection is display-only. Its gateway is rebuilt from the row.
+    if *app == AppType::Agy {
+        if let Some(map) = row.settings_config.as_object() {
+            return map.iter().any(|(key, value)| {
+                key != "liveConfig"
+                    && ((is_secret_key(key) && is_redacted_sentinel(value))
+                        || has_unresolved_secret(value))
+            });
+        }
+    }
+    has_unresolved_secret(&row.settings_config)
+}
+
+fn has_unresolved_secret(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(key, child)| {
+            (is_secret_key(key) && is_redacted_sentinel(child)) || has_unresolved_secret(child)
+        }),
+        Value::Array(items) => items.iter().any(has_unresolved_secret),
+        _ => false,
+    }
+}
+
 pub(crate) fn is_secret_key(key: &str) -> bool {
     let normalized = key.to_ascii_lowercase();
     if matches!(
@@ -317,6 +341,9 @@ pub(crate) fn is_secret_key(key: &str) -> bool {
         "maxtokens"
             | "maxoutputtokens"
             | "maxinputtokens"
+            | "maxcontextwindowtokens"
+            | "maxprompttokens"
+            | "hasbearertokenprovider"
             | "maxcompletiontokens"
             | "modelmaxoutputtokens"
             | "maxtokensfield"

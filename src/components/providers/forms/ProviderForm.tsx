@@ -26,7 +26,10 @@ import {
   type AuthCenterTarget,
   type ManagementTarget,
 } from "@/lib/api";
-import { LOCAL_MANAGEMENT_TARGET } from "@/lib/managementTarget";
+import {
+  isRemoteConfigOnlyApp,
+  LOCAL_MANAGEMENT_TARGET,
+} from "@/lib/managementTarget";
 import { useTargetCapabilityState } from "@/hooks/useTargetCapability";
 import type { ProviderEditorInactiveField } from "@/lib/api/providers";
 import {
@@ -202,7 +205,10 @@ import { useOpenClawLiveProviderIds } from "@/hooks/useOpenClaw";
 import { useHermesLiveProviderIds } from "@/hooks/useHermes";
 import { useZcodeLiveProviderIds } from "@/hooks/useZcode";
 import { useProvidersQuery } from "@/lib/query/queries";
-import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
+import {
+  isOfficialAccount,
+  resolveCodexOfficialIdentity,
+} from "@/utils/providerCapabilities";
 import { normalizeEnabledCodexChatEffortParam } from "./helpers/codexChatReasoning";
 import { appHas } from "@/config/appSpecs";
 
@@ -411,31 +417,47 @@ function CodexConfigEditorWithName({
 
 export function ProviderForm(props: ProviderFormProps) {
   const { t } = useTranslation();
-  const ompCapability = useTargetCapabilityState(
+  const configOnly =
+    props.target?.type === "remote" && isRemoteConfigOnlyApp(props.appId);
+  const capability = useTargetCapabilityState(
     props.target ?? LOCAL_MANAGEMENT_TARGET,
-    "omp",
-    props.appId === "omp",
+    configOnly ? "provider-config-v4" : "omp",
+    configOnly || props.appId === "omp",
   );
   if (
-    props.appId === "omp" &&
+    (configOnly || props.appId === "omp") &&
     props.target?.type === "remote" &&
-    !ompCapability.supported
+    !capability.supported
   ) {
     return (
       <p role="status">
         {t(
-          ompCapability.state === "loading"
+          capability.state === "loading"
             ? "common.loading"
             : "remote.apps.unsupported",
-          { defaultValue: "Update the remote helper to manage Oh My Pi." },
+          {
+            defaultValue:
+              "Update the remote helper to manage this application.",
+          },
         )}
       </p>
     );
   }
-  // Native account and device integration for these apps is local-only.
+  const initial = props.initialData;
   if (
-    props.target?.type === "remote" &&
-    ["agy", "kimi"].includes(props.appId)
+    configOnly &&
+    initial &&
+    (initial.category === "official" ||
+      initial.meta?.authBinding?.source === "managed_account" ||
+      initial.meta?.providerType?.endsWith("_oauth") ||
+      initial.meta?.providerType === "github_copilot" ||
+      isOfficialAccount(props.appId, {
+        id: props.providerId ?? "",
+        category: initial.category,
+        meta: initial.meta,
+        settingsConfig:
+          initial.secretReferenceConfig ?? initial.settingsConfig ?? {},
+      }))
   ) {
     return (
       <p role="status">
@@ -462,10 +484,26 @@ export function ProviderForm(props: ProviderFormProps) {
     return <GrokBuildProviderForm {...props} />;
   }
 
-  return <ProviderFormFull {...props} />;
+  if (configOnly) return <ProviderFormFull {...props} />;
+  return <ProviderFormWithAccounts {...props} />;
+}
+
+// Config-only targets must never subscribe to managed account status.
+function useProviderAccounts(target?: ManagementTarget) {
+  return {
+    copilot: useCopilotAuth(undefined, target),
+    codex: useCodexOauth(target),
+    xai: useXaiOauth(target),
+  };
+}
+
+function ProviderFormWithAccounts(props: ProviderFormProps) {
+  const accounts = useProviderAccounts(props.target ?? LOCAL_MANAGEMENT_TARGET);
+  return <ProviderFormFull {...props} accounts={accounts} />;
 }
 
 function ProviderFormFull({
+  accounts,
   appId,
   providerId,
   submitLabel,
@@ -484,7 +522,8 @@ function ProviderFormFull({
   onEditorBaseChange,
   modeView,
   onStackLayoutChange,
-}: ProviderFormProps) {
+}: ProviderFormProps & { accounts?: ReturnType<typeof useProviderAccounts> }) {
+  const configOnly = target.type === "remote" && isRemoteConfigOnlyApp(appId);
   if (appId === "claude-desktop") {
     throw new Error("ProviderFormFull should not receive claude-desktop");
   }
@@ -800,25 +839,25 @@ function ProviderFormFull({
 
   // Copilot OAuth 认证状态（仅 Claude 应用需要）
   const {
-    isAuthenticated: isCopilotAuthenticated,
+    isAuthenticated: isCopilotAuthenticated = false,
     isStatusSuccess: isCopilotStatusSuccess,
     isStatusError: isCopilotStatusError,
-    accounts: copilotAccounts,
-  } = useCopilotAuth(undefined, target);
+    accounts: copilotAccounts = [],
+  } = accounts?.copilot ?? {};
 
   // Codex OAuth 认证状态（ChatGPT Plus/Pro 反代）
   const {
-    isAuthenticated: isCodexOauthAuthenticated,
+    isAuthenticated: isCodexOauthAuthenticated = false,
     isStatusSuccess: isCodexOauthStatusSuccess,
     isStatusError: isCodexOauthStatusError,
     defaultAccountId: codexOauthDefaultAccountId,
-    accounts: codexOauthAccounts,
-  } = useCodexOauth(target);
+    accounts: codexOauthAccounts = [],
+  } = accounts?.codex ?? {};
 
   const {
-    isAuthenticated: isXaiOauthAuthenticated,
-    accounts: xaiOauthAccounts,
-  } = useXaiOauth(target);
+    isAuthenticated: isXaiOauthAuthenticated = false,
+    accounts: xaiOauthAccounts = [],
+  } = accounts?.xai ?? {};
 
   // 选中的 GitHub 账号 ID（多账号支持）
   const [selectedGitHubAccountId, setSelectedGitHubAccountId] = useState<
@@ -869,7 +908,7 @@ function ProviderFormFull({
   );
   // 只有走本地路由的应用记得到按供应商的花费；官方卡的花费跟单价无关，不显示。
   const supportsBillingMultiplier =
-    appHas(appId, "localProxy") && category !== "official";
+    !configOnly && appHas(appId, "localProxy") && category !== "official";
   const [localProxyHeadersOverride, setLocalProxyHeadersOverride] =
     useState<string>(() =>
       formatRequestOverrideObject(
@@ -1047,7 +1086,7 @@ function ProviderFormFull({
   // 三方比较的底和显示内容对不上。
   const { projectDraft } = useDraftEditorProjection(
     appId,
-    onEditorBaseChange,
+    configOnly ? undefined : onEditorBaseChange,
     target,
   );
   const projectCodexDraft = useCallback(
@@ -1121,10 +1160,12 @@ function ProviderFormFull({
         }))
         .filter((entry) => !(entry.preset as CodexProviderPreset).hidden);
     } else if (usesGeminiStyleForm(appId)) {
-      return geminiProviderPresets.map<PresetEntry>((preset, index) => ({
-        id: `gemini-${index}`,
-        preset,
-      }));
+      return geminiProviderPresets
+        .map<PresetEntry>((preset, index) => ({
+          id: `gemini-${index}`,
+          preset,
+        }))
+        .filter(({ preset }) => !configOnly || preset.category !== "official");
     } else if (appId === "opencode") {
       return opencodeProviderPresets.map<PresetEntry>((preset, index) => ({
         id: `opencode-${index}`,
@@ -1141,10 +1182,12 @@ function ProviderFormFull({
         preset,
       }));
     } else if (appId === "zcode") {
-      return zcodeProviderPresets.map<PresetEntry>((preset, index) => ({
-        id: `zcode-${index}`,
-        preset,
-      }));
+      return zcodeProviderPresets
+        .map<PresetEntry>((preset, index) => ({
+          id: `zcode-${index}`,
+          preset,
+        }))
+        .filter(({ preset }) => !configOnly || preset.category !== "official");
     }
     return providerPresets
       .map<PresetEntry>((preset, index) => ({
@@ -1152,7 +1195,7 @@ function ProviderFormFull({
         preset,
       }))
       .filter((entry) => !(entry.preset as ProviderPreset).hidden);
-  }, [appId]);
+  }, [appId, configOnly]);
 
   const selectedPresetEntry = useMemo(
     () =>
@@ -1257,9 +1300,18 @@ function ProviderFormFull({
       return null;
     }
   }, [appId, envStringToObj, geminiEnv, geminiConfig, category, agyGateway]);
+  const agyPreview = useTargetCapabilityState(
+    target,
+    "provider-editor",
+    configOnly && appId === "agy",
+  );
   const [agyLiveConfig, setAgyLiveConfig] = useAgyLiveConfig({
-    enabled: appId === "agy",
+    // The agy JSON editor also controls global plugins and local login settings.
+    enabled: appId === "agy" && (!configOnly || agyPreview.supported),
     initialSettings: initialData?.settingsConfig,
+    target,
+    providerId: configOnly ? providerId : undefined,
+    secretReferenceConfig: initialData?.secretReferenceConfig,
     draftRow: agyDraftRow,
     category,
   });
@@ -1276,9 +1328,10 @@ function ProviderFormFull({
     ) =>
       projectDraft({ env, config }, category, (shown) => {
         resetGeminiConfig(asRecord(shown.env), asRecord(shown.config));
-        if (appId === "agy") setAgyLiveConfig(agyLiveConfigText(shown));
+        if (appId === "agy" && !configOnly)
+          setAgyLiveConfig(agyLiveConfigText(shown));
       }),
-    [appId, projectDraft, resetGeminiConfig, setAgyLiveConfig],
+    [appId, configOnly, projectDraft, resetGeminiConfig, setAgyLiveConfig],
   );
   // resetGeminiConfig 随编辑内容变，不能放进下面的依赖，否则每次编辑都会重新投影、冲掉
   // 输入；只在打开和切回「自定义」时投影。
@@ -1451,9 +1504,11 @@ function ProviderFormFull({
     onSettingsConfigChange: handleSettingsConfigChange,
   });
   const {
-    data: zcodeLiveProviderIds = [],
+    data: localZcodeProviderIds = [],
     isLoading: isZcodeLiveProviderIdsLoading,
-  } = useZcodeLiveProviderIds(appId === "zcode");
+  } = useZcodeLiveProviderIds(appId === "zcode" && target.type === "local");
+  const zcodeLiveProviderIds =
+    target.type === "local" ? localZcodeProviderIds : [];
 
   // JSON 编辑器是 settingsConfig 的另一个写入方：外部改动（粘贴/手改）时把
   // 结构化字段重新对齐，避免之后任一侧的保存覆盖掉另一侧的编辑。
@@ -1466,10 +1521,11 @@ function ProviderFormFull({
 
   // ZCode 的查重要同时覆盖数据库已存的 id：从 live 移除过的供应商仍留在数据库里，
   // 只查 live 会漏掉它们，新增同 id 会静默覆盖整行。
-  const { data: zcodeProvidersData } = useProvidersQuery("zcode", {
-    target,
-    enabled: target.type === "local" && appId === "zcode",
-  });
+  const { data: zcodeProvidersData, isLoading: loadingZcodeProviders } =
+    useProvidersQuery("zcode", {
+      target,
+      enabled: appId === "zcode",
+    });
   const existingZcodeKeys = useMemo(() => {
     if (appId !== "zcode" || !zcodeProvidersData?.providers) return [];
     return Object.keys(zcodeProvidersData.providers).filter(
@@ -1537,6 +1593,7 @@ function ProviderFormFull({
   ]);
 
   const isProviderKeyLockStateLoading = useMemo(() => {
+    if (configOnly && appId === "zcode") return loadingZcodeProviders;
     if (!isEditMode) return false;
     if (appId === "opencode" && !isAnyOmoCategory) {
       return isOpencodeLiveProviderIdsLoading;
@@ -1555,6 +1612,8 @@ function ProviderFormFull({
     appId,
     isAnyOmoCategory,
     isEditMode,
+    configOnly,
+    loadingZcodeProviders,
     isHermesLiveProviderIdsLoading,
     isOpenclawLiveProviderIdsLoading,
     isOpencodeLiveProviderIdsLoading,
@@ -1791,7 +1850,16 @@ function ProviderFormFull({
         toast.error(t("zcode.providerKeyDuplicate"));
         return;
       }
-      if (zcodeForm.zcodeApiKeyRequired && !zcodeForm.zcodeApiKey.trim()) {
+      if (
+        zcodeForm.zcodeApiKeyRequired &&
+        !zcodeForm.zcodeApiKey.trim() &&
+        !(
+          configOnly &&
+          isRedactedSecretValue(
+            asRecord(initialData?.secretReferenceConfig?.options).apiKey,
+          )
+        )
+      ) {
         issues.push(t("zcode.apiKeyRequired"));
       }
       if (!zcodeForm.zcodeBaseUrl.trim()) {
@@ -2077,6 +2145,10 @@ function ProviderFormFull({
         const hasPreservedRedactedApiKey = isRedactedSecretValue(
           referenceEnv.GEMINI_API_KEY,
         );
+        if (configOnly && !geminiApiKey.trim() && !hasPreservedRedactedApiKey) {
+          toast.error(t("providerForm.apiKeyRequired"));
+          return;
+        }
         if (appId !== "agy" && !geminiBaseUrl.trim()) {
           issues.push(
             t("providerForm.endpointRequired", {
@@ -2197,7 +2269,9 @@ function ProviderFormFull({
         if (gateway) combined.gateway = gateway;
         // 编辑器显示的 config.json：后端拆出用户改过的全局设置，存行前去掉
         const liveConfig =
-          appId === "agy" ? parseAgyLiveConfig(agyLiveConfig) : null;
+          appId === "agy" && !configOnly
+            ? parseAgyLiveConfig(agyLiveConfig)
+            : null;
         if (liveConfig) combined[AGY_LIVE_CONFIG_KEY] = liveConfig;
         settingsConfig = JSON.stringify(combined);
       } catch (err) {
@@ -2350,6 +2424,14 @@ function ProviderFormFull({
     // dedicated commands and remain safe from stale form snapshots.
     if (isEditMode && baseMeta) {
       delete baseMeta.custom_endpoints;
+    }
+
+    if (configOnly) {
+      // This editor owns only the provider configuration. Preserve unrelated
+      // metadata such as routing preferences on the remote row.
+      payload.meta = baseMeta;
+      await onSubmit(payload);
+      return;
     }
 
     const isCopilotProviderForSubmit =
@@ -3401,7 +3483,7 @@ function ProviderFormFull({
               apiKey={geminiApiKey}
               onApiKeyChange={handleGeminiApiKeyChange}
               category={category}
-              shouldShowApiKeyLink={shouldShowGeminiApiKeyLink}
+              shouldShowApiKeyLink={!configOnly && shouldShowGeminiApiKeyLink}
               websiteUrl={geminiWebsiteUrl}
               isPartner={isGeminiPartner}
               partnerPromotionKey={geminiPartnerPromotionKey}
@@ -3432,6 +3514,7 @@ function ProviderFormFull({
 
           {appId === "agy" && category !== "official" && (
             <AgyGatewayFields
+              configOnly={configOnly}
               value={agyGateway}
               onChange={setAgyGateway}
               apiKey={geminiApiKey}
@@ -3442,6 +3525,7 @@ function ProviderFormFull({
           {/* 切号只实现了 macOS、Windows；别的平台上不显示，卡上已有的绑定原样保留 */}
           {appId === "agy" &&
             category === "official" &&
+            target.type === "local" &&
             canSwitchAgyAccount() && (
               <AgyAccountSelect
                 value={selectedAgyAccountId}
@@ -3551,6 +3635,8 @@ function ProviderFormFull({
           {/* ZCode 专属字段 */}
           {appId === "zcode" && (
             <ZCodeFormFields
+              configOnly={configOnly}
+              apiKeyPlaceholder={remoteKeepApiKeyPlaceholder}
               kind={zcodeForm.zcodeKind}
               onKindChange={zcodeForm.handleZcodeKindChange}
               name={zcodeForm.zcodeName}
@@ -3558,7 +3644,7 @@ function ProviderFormFull({
               apiKey={zcodeForm.zcodeApiKey}
               onApiKeyChange={zcodeForm.handleZcodeApiKeyChange}
               category={category}
-              shouldShowApiKeyLink={shouldShowZcodeApiKeyLink}
+              shouldShowApiKeyLink={!configOnly && shouldShowZcodeApiKeyLink}
               websiteUrl={zcodeWebsiteUrl}
               isPartner={isZcodePartner}
               partnerPromotionKey={zcodePartnerPromotionKey}
@@ -3600,6 +3686,7 @@ function ProviderFormFull({
           ) : appId === "agy" ? (
             agyLiveConfig.trim() ? (
               <AgyConfigEditor
+                readOnly={configOnly}
                 value={agyLiveConfig}
                 onChange={setAgyLiveConfig}
                 error={agyLiveConfigError}

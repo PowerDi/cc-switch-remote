@@ -115,7 +115,10 @@ fn row_changed(before: Option<&Provider>, after: &Provider) -> bool {
         .is_none_or(|before| serde_json::to_value(before).ok() != serde_json::to_value(after).ok())
 }
 
-pub(super) fn list(state: &AppState) -> Result<IndexMap<String, Provider>, AppError> {
+pub(super) fn list(
+    state: &AppState,
+    include_accounts: bool,
+) -> Result<IndexMap<String, Provider>, AppError> {
     let _guard = lock(state);
     let edition = qoder_config::current_edition();
     let mut saved = match state.db.get_all_providers(&APP) {
@@ -130,6 +133,10 @@ pub(super) fn list(state: &AppState) -> Result<IndexMap<String, Provider>, AppEr
         Ok(native) => sync_custom(state, &mut saved, &native)?,
         // 读不了时保留上次的「已添加」状态：读失败不等于被移除。
         Err(error) => log::warn!("Could not read Qoder settings.json: {error}"),
+    }
+    if !include_accounts {
+        saved.retain(|_, provider| !is_official(provider));
+        return Ok(saved);
     }
     let visible = match qoder_accounts::saved_accounts(edition) {
         Ok((accounts, active)) => {
@@ -241,7 +248,7 @@ fn sync_official(
 }
 
 /// 「默认」那家：`model.name` 是 `auto` 时是在用的官方账号卡，否则是模型所属的自带供应商。
-pub(super) fn current() -> Result<String, AppError> {
+pub(crate) fn current(include_accounts: bool) -> Result<String, AppError> {
     let edition = qoder_config::current_edition();
     let model = match qoder_models::current_model(edition) {
         Ok(model) => model,
@@ -251,6 +258,9 @@ pub(super) fn current() -> Result<String, AppError> {
         }
     };
     if model == AUTO_MODEL {
+        if !include_accounts {
+            return Ok(String::new());
+        }
         return Ok(qoder_accounts::saved_accounts(edition)
             .ok()
             .and_then(|(_, active)| active)

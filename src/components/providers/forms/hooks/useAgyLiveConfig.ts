@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { providersApi } from "@/lib/api";
+import { providersApi, type ManagementTarget } from "@/lib/api";
+import { LOCAL_MANAGEMENT_TARGET } from "@/lib/managementTarget";
+import {
+  hideRemoteProviderConfigSecretsForDisplay,
+  restoreRemoteProviderConfigSecretsForSubmit,
+} from "@/utils/providerConfigUtils";
 
 /** 行里放编辑器投影的键（同后端 `agy_editor::LIVE_CONFIG_KEY`），存行前后端会去掉。 */
 export const AGY_LIVE_CONFIG_KEY = "liveConfig";
@@ -11,6 +16,20 @@ function asObject(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+}
+
+// Only the provider-owned fields are part of the remote preview.
+function remotePreview(settings: unknown) {
+  const live = asObject(asObject(settings)?.[AGY_LIVE_CONFIG_KEY]);
+  if (!live) return "";
+  const owned = Object.fromEntries(
+    Object.entries(live).filter(([key]) => OWNED_KEYS.includes(key)),
+  );
+  return JSON.stringify(
+    hideRemoteProviderConfigSecretsForDisplay("agy", owned),
+    null,
+    2,
+  );
 }
 
 /** 行（或编辑器投影）里的 config.json，格式化成编辑器文本；没有时为空串。 */
@@ -60,27 +79,51 @@ export function useAgyLiveConfig({
   initialSettings,
   draftRow,
   category,
+  target = LOCAL_MANAGEMENT_TARGET,
+  providerId,
+  secretReferenceConfig,
 }: {
   enabled: boolean;
   initialSettings: unknown;
   /** 表单现在的行（不含 liveConfig）；`null` 表示还拼不出来，不投影 */
   draftRow: Record<string, unknown> | null;
   category?: string;
+  target?: ManagementTarget;
+  providerId?: string;
+  secretReferenceConfig?: Record<string, unknown>;
 }) {
-  const [text, setText] = useState(() => agyLiveConfigText(initialSettings));
+  const [text, setText] = useState(() =>
+    target.type === "remote"
+      ? remotePreview(initialSettings)
+      : agyLiveConfigText(initialSettings),
+  );
   const draftKey = draftRow ? JSON.stringify(draftRow) : null;
   // 打开时的投影已经对应初始的行，第一次不用再算
-  const lastProjected = useRef<string | null>(draftKey);
+  const lastProjected = useRef<string | null>(
+    target.type === "remote" && !initialSettings ? null : draftKey,
+  );
 
   useEffect(() => {
     if (!enabled || !draftRow || draftKey === lastProjected.current) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
+      const settings =
+        target.type === "remote" && secretReferenceConfig
+          ? restoreRemoteProviderConfigSecretsForSubmit(
+              "agy",
+              secretReferenceConfig,
+              draftRow,
+            )
+          : draftRow;
       providersApi
-        .getEditorView("agy", draftRow, category)
+        .getEditorView("agy", settings, category, providerId, undefined, target)
         .then((view) => {
           if (cancelled) return;
           lastProjected.current = draftKey;
+          if (target.type === "remote") {
+            setText(remotePreview(view.settings));
+            return;
+          }
           const projected = asObject(view.settings[AGY_LIVE_CONFIG_KEY]);
           if (!projected) return;
           setText((current) =>
@@ -99,7 +142,7 @@ export function useAgyLiveConfig({
       window.clearTimeout(timer);
     };
     // draftKey 已经代表 draftRow 的内容，不把对象本身放进依赖
-  }, [enabled, draftKey, category]);
+  }, [enabled, draftKey, category, providerId, target, secretReferenceConfig]);
 
   return [text, setText] as const;
 }

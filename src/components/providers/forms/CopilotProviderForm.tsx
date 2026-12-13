@@ -27,6 +27,7 @@ import {
   type FetchedModel,
 } from "@/lib/api/model-fetch";
 import { resolveManagedAccountId } from "@/lib/authBinding";
+import { isRedactedSecretValue } from "@/utils/providerConfigUtils";
 import { useProvidersQuery } from "@/lib/query/queries";
 import type { ProviderFormData } from "@/lib/schemas/provider";
 import type { ProviderCategory, ProviderMeta } from "@/types";
@@ -281,6 +282,7 @@ function fromNativeText(
 }
 
 export function CopilotProviderForm({
+  target,
   providerId,
   initialData,
   onSubmit,
@@ -292,13 +294,23 @@ export function CopilotProviderForm({
   onManageAuthAccounts,
 }: ProviderFormProps) {
   const { t } = useTranslation();
+  const isRemote = target?.type === "remote";
+  const reference = isRemote
+    ? (initialData?.secretReferenceConfig?.provider as
+        | CopilotProviderNode
+        | undefined)
+    : undefined;
+  const keepRemoteApiKey =
+    isRedactedSecretValue(reference?.apiKey) ||
+    isRedactedSecretValue(reference?.bearerToken);
   const isEdit = Boolean(initialData);
+  const defaultOfficial = !isEdit && !isRemote;
   const initialConfig = initialData?.settingsConfig;
   const [presetId, setPresetId] = useState(
-    isEdit ? "custom" : COPILOT_OFFICIAL_PRESET_ID,
+    defaultOfficial ? COPILOT_OFFICIAL_PRESET_ID : "custom",
   );
   const [category, setCategory] = useState<ProviderCategory>(
-    initialData?.category ?? (isEdit ? "custom" : "official"),
+    initialData?.category ?? (defaultOfficial ? "official" : "custom"),
   );
   // 编辑时按配置认（没有 provider 节点的旧卡也是官方卡），新建时按选的预设
   const isOfficial = isEdit
@@ -342,7 +354,8 @@ export function CopilotProviderForm({
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
   const [busy, setBusy] = useState(false);
-  const { data: existing } = useProvidersQuery("copilot");
+  const [error, setError] = useState("");
+  const { data: existing } = useProvidersQuery("copilot", { target });
   const preset =
     presetId === "custom" || presetId === COPILOT_OFFICIAL_PRESET_ID
       ? undefined
@@ -350,12 +363,14 @@ export function CopilotProviderForm({
 
   const form = useForm<ProviderFormData>({
     defaultValues: {
-      name: initialData?.name ?? (isEdit ? "" : copilotOfficialPreset.name),
+      name:
+        initialData?.name ??
+        (defaultOfficial ? copilotOfficialPreset.name : ""),
       notes: initialData?.notes ?? "",
       websiteUrl:
         initialData?.websiteUrl ??
-        (isEdit ? "" : copilotOfficialPreset.websiteUrl),
-      icon: initialData?.icon ?? (isEdit ? "" : "githubcopilot"),
+        (defaultOfficial ? copilotOfficialPreset.websiteUrl : ""),
+      icon: initialData?.icon ?? (defaultOfficial ? "githubcopilot" : ""),
       iconColor: initialData?.iconColor ?? "",
       settingsConfig: "",
     },
@@ -423,9 +438,13 @@ export function CopilotProviderForm({
           /^https?:\/\//.test(baseUrl.trim()) &&
           modelsValid)),
   );
+  const unsupported =
+    isRemote &&
+    (isOfficial ||
+      initialData?.meta?.authBinding?.source === "managed_account");
   useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
+    onSubmitReadyChange?.(!unsupported && ready);
+  }, [unsupported, ready, onSubmitReadyChange]);
 
   const headersKey = JSON.stringify(provider.headers ?? {});
   const fetchGeneration = useRef(0);
@@ -437,9 +456,10 @@ export function CopilotProviderForm({
     return () => {
       fetchGeneration.current += 1;
     };
-  }, [isOfficial, providerType, baseUrl, credential, headersKey]);
+  }, [isRemote, isOfficial, providerType, baseUrl, credential, headersKey]);
 
   const handleFetchModels = useCallback(() => {
+    if (isRemote) return;
     const url = baseUrl.trim();
     const requestHeaders = normalizeRequestHeaders(
       JSON.parse(headersKey) as Record<string, string>,
@@ -482,13 +502,13 @@ export function CopilotProviderForm({
       .finally(() => {
         if (generation === fetchGeneration.current) setIsFetchingModels(false);
       });
-  }, [baseUrl, credential, headersKey, providerType, t]);
+  }, [isRemote, baseUrl, credential, headersKey, providerType, t]);
 
   // 选中的模型按 Pi 预设和 models.dev 补上下文 / 输出上限（只补没填的）
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
     presets: piPresetModelSources,
-    prefetch: fetchedModels.length > 0,
+    prefetch: !isRemote && fetchedModels.length > 0,
   });
   const fillModelMetadataFor = (modelId: string, silent?: boolean) =>
     fillModelMetadata(
@@ -543,7 +563,11 @@ export function CopilotProviderForm({
   const presetSelector = (
     <ProviderPresetSelector
       selectedPresetId={presetId}
-      presetEntries={PRESETS}
+      presetEntries={
+        isRemote
+          ? PRESETS.filter(({ preset }) => preset.category !== "official")
+          : PRESETS
+      }
       presetCategoryLabels={{
         official: t("providerForm.categoryOfficial"),
         custom: t("providerPreset.custom"),
@@ -597,6 +621,7 @@ export function CopilotProviderForm({
     if (!ready || busy) return;
     setBusy(true);
     onSubmittingChange?.(true);
+    setError("");
     try {
       const meta: ProviderMeta = { ...(initialData?.meta ?? {}) };
       delete meta.githubAccountId;
@@ -625,6 +650,8 @@ export function CopilotProviderForm({
         presetCategory: category,
         settingsConfig: JSON.stringify(settingsConfig),
       });
+    } catch (error) {
+      setError(String(error));
     } finally {
       setBusy(false);
       onSubmittingChange?.(false);
@@ -712,14 +739,16 @@ export function CopilotProviderForm({
           </HelpTip>
         </div>
         <div className="flex gap-1">
-          <FetchedModelPicker
-            models={fetchedModels}
-            configuredModelIds={modelIds.filter(Boolean)}
-            onApply={handleApplyFetchedModels}
-            onFetch={handleFetchModels}
-            isFetching={isFetchingModels}
-            metadataSource={{ baseUrl, presets: piPresetModelSources }}
-          />
+          {!isRemote && (
+            <FetchedModelPicker
+              models={fetchedModels}
+              configuredModelIds={modelIds.filter(Boolean)}
+              onApply={handleApplyFetchedModels}
+              onFetch={handleFetchModels}
+              isFetching={isFetchingModels}
+              metadataSource={{ baseUrl, presets: piPresetModelSources }}
+            />
+          )}
           <Button
             type="button"
             variant="outline"
@@ -786,7 +815,7 @@ export function CopilotProviderForm({
                       aria-invalid={duplicateModelIds.has(model.id.trim())}
                       className="min-w-0 flex-1"
                     />
-                    {fetchedModels.length > 0 && (
+                    {!isRemote && fetchedModels.length > 0 && (
                       <ModelDropdown
                         models={fetchedModels}
                         onSelect={(id) => {
@@ -897,10 +926,16 @@ export function CopilotProviderForm({
     </div>
   );
 
+  if (unsupported) return <p role="status">{t("remote.localOnly")}</p>;
   return (
     <Form {...form}>
       <form id="provider-form" className="space-y-6" onSubmit={submit}>
         {!isEdit && presetSelector}
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
         <Notice
           title={
             isOfficial
@@ -1008,6 +1043,14 @@ export function CopilotProviderForm({
                 </div>
               )}
               <ApiKeySection
+                placeholder={
+                  keepRemoteApiKey
+                    ? {
+                        official: t("apiKeyInput.keepCurrentPlaceholder"),
+                        thirdParty: t("apiKeyInput.keepCurrentPlaceholder"),
+                      }
+                    : undefined
+                }
                 id="copilot-api-key"
                 value={apiKey}
                 onChange={(value) => updateProvider({ apiKey: value })}
@@ -1016,7 +1059,11 @@ export function CopilotProviderForm({
                 websiteUrl={preset?.apiKeyUrl ?? ""}
                 isPartner={preset?.isPartner}
                 partnerPromotionKey={preset?.partnerPromotionKey}
-                required={category !== "local" && !provider.bearerToken}
+                required={
+                  !keepRemoteApiKey &&
+                  category !== "local" &&
+                  !provider.bearerToken
+                }
               />
               <EndpointField
                 id="copilot-base-url"
@@ -1047,7 +1094,7 @@ export function CopilotProviderForm({
             </>
           )}
         </fieldset>
-        {!isOfficial && (
+        {!isRemote && !isOfficial && (
           <NativeConfigEditor
             appId="copilot"
             file="providers.json"

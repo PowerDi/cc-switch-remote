@@ -12,7 +12,12 @@ import {
 import type { Provider, CustomEndpoint, UniversalProvider } from "@/types";
 import type { AppId, ManagementTarget } from "@/lib/api";
 import { providersApi, universalProvidersApi } from "@/lib/api";
-import { LOCAL_MANAGEMENT_TARGET } from "@/lib/managementTarget";
+import { useTargetCapabilityState } from "@/hooks/useTargetCapability";
+import { useTargetAsyncGeneration } from "@/hooks/useTargetAsyncGeneration";
+import {
+  isRemoteConfigOnlyApp,
+  LOCAL_MANAGEMENT_TARGET,
+} from "@/lib/managementTarget";
 import type {
   EditorConflictPolicy,
   ProviderEditorSave,
@@ -58,7 +63,37 @@ interface AddProviderDialogProps {
   target?: ManagementTarget;
 }
 
-export function AddProviderDialog({
+export function AddProviderDialog(props: AddProviderDialogProps) {
+  if (props.target?.type === "remote" && isRemoteConfigOnlyApp(props.appId)) {
+    return <RemoteAddProviderDialog {...props} target={props.target} />;
+  }
+  return <AddProviderPanel {...props} />;
+}
+
+function RemoteAddProviderDialog(
+  props: AddProviderDialogProps & { target: ManagementTarget },
+) {
+  const { revision, capture, isCurrent } = useTargetAsyncGeneration(
+    props.target,
+  );
+  const session = capture();
+  const { supported } = useTargetCapabilityState(
+    props.target,
+    "provider-config-v4",
+    props.open,
+  );
+  return supported ? (
+    <AddProviderPanel
+      key={revision}
+      {...props}
+      onOpenChange={(open) => {
+        if (isCurrent(session)) props.onOpenChange(open);
+      }}
+    />
+  ) : null;
+}
+
+function AddProviderPanel({
   open,
   onOpenChange,
   appId,
@@ -67,6 +102,7 @@ export function AddProviderDialog({
   target = LOCAL_MANAGEMENT_TARGET,
 }: AddProviderDialogProps) {
   const { t } = useTranslation();
+  const configOnly = target.type === "remote" && isRemoteConfigOnlyApp(appId);
   // 统一供应商只能同步到这三个应用（`UniversalProviderApps`）
   const showUniversalTab =
     appId === "claude" || appId === "codex" || appId === "gemini";
@@ -186,7 +222,8 @@ export function AddProviderDialog({
     [formSessionToken],
   );
   // 新增时表单自己把预设投影到配置文件上的应用（Claude Code 在对话框里取底，见上）。
-  const projectsDraft = appId !== "claude" && appHas(appId, "editorView");
+  const projectsDraft =
+    !configOnly && appId !== "claude" && appHas(appId, "editorView");
   const { submitWithConflictRetry, conflictDialog } =
     useLiveEditConflict(formSessionToken);
 
@@ -326,7 +363,7 @@ export function AddProviderDialog({
         ...(values.presetCategory ? { category: values.presetCategory } : {}),
         ...(values.meta ? { meta: values.meta } : {}),
       };
-      if (appId === "claude-desktop" && values.presetId) {
+      if (!configOnly && appId === "claude-desktop" && values.presetId) {
         const presetIndex = parseInt(
           values.presetId.replace("claude-desktop-", ""),
         );
@@ -512,10 +549,16 @@ export function AddProviderDialog({
           closeDialog();
         }
       };
-      await submitWithConflictRetry(submit);
+      try {
+        await submitWithConflictRetry(submit);
+      } catch (error) {
+        // The mutation displays the error. Keep the remote draft open for retry.
+        if (!configOnly) throw error;
+      }
     },
     [
       appId,
+      configOnly,
       onSubmit,
       closeDialog,
       claudeLiveBase,
@@ -570,7 +613,7 @@ export function AddProviderDialog({
       onStackLayoutChange={handleStackLayoutChange}
       onSubmit={handleSubmit}
       onCancel={closeDialog}
-      onManageAuthAccounts={setAuthSettingsTarget}
+      onManageAuthAccounts={configOnly ? undefined : setAuthSettingsTarget}
       onSubmittingChange={handleSubmittingChange}
       onSubmitReadyChange={handleSubmitReadyChange}
       onAccountLoginChange={handleAccountLoginChange}
@@ -656,11 +699,13 @@ export function AddProviderDialog({
         </FullScreenPanel>
       )}
 
-      <AuthSettingsPanel
-        target={authSettingsTarget}
-        managementTarget={target}
-        onClose={() => setAuthSettingsTarget(null)}
-      />
+      {!configOnly && (
+        <AuthSettingsPanel
+          target={authSettingsTarget}
+          managementTarget={target}
+          onClose={() => setAuthSettingsTarget(null)}
+        />
+      )}
       {conflictDialog}
     </FullScreenPanel>
   );

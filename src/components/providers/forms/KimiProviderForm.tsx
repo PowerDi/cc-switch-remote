@@ -27,6 +27,7 @@ import {
 import { kimiOAuthApi } from "@/lib/api/kimiOAuth";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
+import { isRedactedSecretValue } from "@/utils/providerConfigUtils";
 import { useProvidersQuery } from "@/lib/query/queries";
 import type { ProviderFormData } from "@/lib/schemas/provider";
 import type { ProviderCategory } from "@/types";
@@ -71,6 +72,13 @@ import { normalizeProviderKey } from "./helpers/providerKey";
 
 // 新加的行先用这个窗口占位（max_context_size 必填），选中模型后换成查到的值。
 const PLACEHOLDER_CONTEXT_SIZE = 262144;
+const KIMI_KEY_ENV_NAMES = [
+  "KIMI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "OPENAI_API_KEY",
+  "GOOGLE_API_KEY",
+  "VERTEXAI_API_KEY",
+];
 // 名字看不出含义的两项，旁边放「?」说明。
 const CAPABILITIES_WITH_HELP = new Set<string>([
   "always_thinking",
@@ -107,6 +115,7 @@ const PRESETS = [
 ];
 
 export function KimiProviderForm({
+  target,
   providerId,
   initialData,
   onSubmit,
@@ -119,6 +128,19 @@ export function KimiProviderForm({
   onManageAuthAccounts,
 }: ProviderFormProps) {
   const { t } = useTranslation();
+  const isRemote = target?.type === "remote";
+  const reference = isRemote
+    ? (initialData?.secretReferenceConfig?.provider as
+        | KimiProviderConfig["provider"]
+        | undefined)
+    : undefined;
+  const keepKeyEnv = isRedactedSecretValue(reference?.api_key_env);
+  const keepRemoteApiKey =
+    isRedactedSecretValue(reference?.api_key) ||
+    keepKeyEnv ||
+    KIMI_KEY_ENV_NAMES.some((key) =>
+      isRedactedSecretValue(reference?.env?.[key]),
+    );
   const [config, setConfig] = useState<KimiProviderConfig>(() =>
     kimiConfigSchema.parse(initialData?.settingsConfig ?? emptyKimiConfig()),
   );
@@ -135,10 +157,11 @@ export function KimiProviderForm({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const { data: existing } = useProvidersQuery("kimi");
+  const { data: existing } = useProvidersQuery("kimi", { target });
   const isEdit = Boolean(initialData);
   const step = usePresetStep();
-  const isAccountLogin = !isEdit && presetId === KIMI_ACCOUNT_PRESET_ID;
+  const isAccountLogin =
+    !isRemote && !isEdit && presetId === KIMI_ACCOUNT_PRESET_ID;
   const showAccountLogin = isAccountLogin && (!step || step.step === "form");
   useEffect(() => {
     onAccountLoginChange?.(showAccountLogin);
@@ -181,24 +204,21 @@ export function KimiProviderForm({
       !duplicate &&
       ((isEdit && !config.provider.base_url) ||
         /^https?:\/\//.test(config.provider.base_url ?? "")) &&
-      (config.provider.api_key?.trim() ||
+      (keepRemoteApiKey ||
+        config.provider.api_key?.trim() ||
         config.provider.oauth?.key ||
         config.provider.api_key_env ||
-        Object.entries(config.provider.env ?? {}).some(
-          ([key, value]) =>
-            [
-              "KIMI_API_KEY",
-              "ANTHROPIC_API_KEY",
-              "OPENAI_API_KEY",
-              "GOOGLE_API_KEY",
-              "VERTEXAI_API_KEY",
-            ].includes(key) && value.trim(),
-        )) &&
+        KIMI_KEY_ENV_NAMES.some((key) => config.provider.env?.[key]?.trim())) &&
       modelsValid,
   );
+  const unsupported =
+    isRemote &&
+    (category === "official" ||
+      Boolean(config.provider.oauth) ||
+      initialData?.meta?.authBinding?.source === "managed_account");
   useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
+    onSubmitReadyChange?.(!unsupported && ready);
+  }, [unsupported, ready, onSubmitReadyChange]);
   const configRef = useLatestRef(config);
   const update = (next: KimiProviderConfig, key = textKey) => {
     configRef.current = next;
@@ -247,9 +267,10 @@ export function KimiProviderForm({
       // 地址、Key、协议或请求头变了，旧请求的结果不再适用。
       modelFetchGeneration.current += 1;
     };
-  }, [providerType, baseUrl, apiKey, headersKey]);
+  }, [isRemote, providerType, baseUrl, apiKey, headersKey]);
 
   const handleFetchModels = useCallback(() => {
+    if (isRemote) return;
     if (isOfficial && providerId) {
       const generation = ++modelFetchGeneration.current;
       setFetchedModels([]);
@@ -321,12 +342,21 @@ export function KimiProviderForm({
           setIsFetchingModels(false);
         }
       });
-  }, [apiKey, baseUrl, headersKey, isOfficial, providerId, providerType, t]);
+  }, [
+    isRemote,
+    apiKey,
+    baseUrl,
+    headersKey,
+    isOfficial,
+    providerId,
+    providerType,
+    t,
+  ]);
 
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
     presets: kimiPresetModelSources,
-    prefetch: fetchedModels.length > 0,
+    prefetch: !isRemote && fetchedModels.length > 0,
   });
   // 补全可能晚到：读最新的配置，确认这一行仍是这个模型再补。
   const fillModelMetadataFor = (key: string, id: string, silent?: boolean) =>
@@ -399,7 +429,11 @@ export function KimiProviderForm({
   const presetSelector = (
     <ProviderPresetSelector
       selectedPresetId={presetId}
-      presetEntries={PRESETS}
+      presetEntries={
+        isRemote
+          ? PRESETS.filter(({ preset }) => preset.category !== "official")
+          : PRESETS
+      }
       presetCategoryLabels={{
         custom: t("providerPreset.custom"),
         cn_official: t("providerForm.categoryCnOfficial"),
@@ -434,6 +468,7 @@ export function KimiProviderForm({
       }}
     />
   );
+  if (unsupported) return <p role="status">{t("remote.localOnly")}</p>;
   if (isAccountLogin) {
     return (
       <Form {...form}>
@@ -489,6 +524,9 @@ export function KimiProviderForm({
                 ...config,
                 provider: {
                   ...config.provider,
+                  ...(keepRemoteApiKey && !config.provider.api_key?.trim()
+                    ? { api_key: config.provider.api_key?.trim() }
+                    : {}),
                   ...(config.provider.custom_headers
                     ? {
                         custom_headers: normalizeRequestHeaders(
@@ -597,7 +635,16 @@ export function KimiProviderForm({
                 </Select>
               </div>
               <ApiKeySection
+                placeholder={
+                  keepRemoteApiKey
+                    ? {
+                        official: t("apiKeyInput.keepCurrentPlaceholder"),
+                        thirdParty: t("apiKeyInput.keepCurrentPlaceholder"),
+                      }
+                    : undefined
+                }
                 id="kimi-api-key"
+                disabled={keepKeyEnv}
                 value={config.provider.api_key ?? ""}
                 onChange={(api_key) => updateProvider({ api_key })}
                 category={category}
@@ -605,7 +652,7 @@ export function KimiProviderForm({
                 websiteUrl={preset?.apiKeyUrl ?? ""}
                 isPartner={preset?.isPartner}
                 partnerPromotionKey={preset?.partnerPromotionKey}
-                required={!config.provider.oauth}
+                required={!keepRemoteApiKey && !config.provider.oauth}
               />
               <EndpointField
                 id="kimi-base-url"
@@ -631,16 +678,21 @@ export function KimiProviderForm({
                 </HelpTip>
               </div>
               <div className="flex gap-1">
-                <FetchedModelPicker
-                  models={fetchedModels}
-                  configuredModelIds={Object.values(config.models).map(
-                    (model) => model.model,
-                  )}
-                  onApply={handleApplyFetchedModels}
-                  onFetch={handleFetchModels}
-                  isFetching={isFetchingModels}
-                  metadataSource={{ baseUrl, presets: kimiPresetModelSources }}
-                />
+                {!isRemote && (
+                  <FetchedModelPicker
+                    models={fetchedModels}
+                    configuredModelIds={Object.values(config.models).map(
+                      (model) => model.model,
+                    )}
+                    onApply={handleApplyFetchedModels}
+                    onFetch={handleFetchModels}
+                    isFetching={isFetchingModels}
+                    metadataSource={{
+                      baseUrl,
+                      presets: kimiPresetModelSources,
+                    }}
+                  />
+                )}
                 <Button
                   type="button"
                   variant="outline"
@@ -713,7 +765,7 @@ export function KimiProviderForm({
                           aria-label={t("opencode.modelId")}
                           className="min-w-0 flex-1"
                         />
-                        {fetchedModels.length > 0 && (
+                        {!isRemote && fetchedModels.length > 0 && (
                           <ModelDropdown
                             models={fetchedModels}
                             onSelect={(id) => {
@@ -839,38 +891,40 @@ export function KimiProviderForm({
             )}
           </div>
         </fieldset>
-        <NativeConfigEditor
-          appId="kimi"
-          file="config.toml"
-          id="kimi-settings-config"
-          value={text}
-          onChange={(text) => {
-            setText(text);
-            const parsed = kimiConfigFromToml(text, textKey);
-            setTextError(parsed.ok ? null : parsed.error);
-            if (parsed.ok) {
-              const next = {
-                ...configRef.current,
-                provider: parsed.provider,
-                models: parsed.models,
-              };
-              configRef.current = next;
-              setConfig(next);
+        {!isRemote && (
+          <NativeConfigEditor
+            appId="kimi"
+            file="config.toml"
+            id="kimi-settings-config"
+            value={text}
+            onChange={(text) => {
+              setText(text);
+              const parsed = kimiConfigFromToml(text, textKey);
+              setTextError(parsed.ok ? null : parsed.error);
+              if (parsed.ok) {
+                const next = {
+                  ...configRef.current,
+                  provider: parsed.provider,
+                  models: parsed.models,
+                };
+                configRef.current = next;
+                setConfig(next);
+              }
+            }}
+            error={
+              !textError
+                ? null
+                : textError.kind === "syntax"
+                  ? t("providerForm.nativeConfig.invalid", {
+                      format: "TOML",
+                      error: textError.detail,
+                    })
+                  : textError.kind === "scope"
+                    ? t("kimi.configTomlScope", { key: textKey })
+                    : t("kimi.configTomlSchema")
             }
-          }}
-          error={
-            !textError
-              ? null
-              : textError.kind === "syntax"
-                ? t("providerForm.nativeConfig.invalid", {
-                    format: "TOML",
-                    error: textError.detail,
-                  })
-                : textError.kind === "scope"
-                  ? t("kimi.configTomlScope", { key: textKey })
-                  : t("kimi.configTomlSchema")
-          }
-        />
+          />
+        )}
         {showButtons && (
           <div className="flex justify-end gap-2">
             <Button

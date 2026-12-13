@@ -4490,6 +4490,7 @@
     "plugins": "Eklentiler"
   },
   "appsPage": {
+    "providerConfigOnly": "Yalnızca sağlayıcı ayarları",
     "showInSidebar": "Kenar çubuğunda {{name}}'yi göster",
     "lastChecked": "Son kontrol: {{time}}",
     "neverChecked": "Güncellemeler henüz kontrol edilmedi",

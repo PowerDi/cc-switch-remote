@@ -1,3 +1,6 @@
+import { invalidateGrokCliLoginCaches } from "@/lib/query/subscription";
+import { invalidateZcodeProviderCaches } from "@/hooks/useZcode";
+import { appHas } from "@/config/appSpecs";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
@@ -109,16 +112,14 @@ export const useAddProviderMutation = (
       }
 
       let id: string;
+      let liveTarget = addToLive;
 
-      if (
-        appId === "opencode" ||
-        appId === "openclaw" ||
-        appId === "hermes" ||
-        appId === "pi" ||
-        appId === "mcode" ||
-        appId === "kimi" ||
-        appId === "omp"
-      ) {
+      if (appId === "copilot") {
+        // Copilot CLI：自带模型卡的 id 就是 providers.json 里的供应商名（表单填的）；官方卡
+        // 没有 provider 节点，用随机 id，也从不写进 providers.json
+        id = providerInput.providerKey || generateUUID();
+        if (!providerInput.providerKey) liveTarget = false;
+      } else if (appHas(appId, "additive")) {
         if (
           providerInput.category === "omo" ||
           providerInput.category === "omo-slim"
@@ -144,7 +145,13 @@ export const useAddProviderMutation = (
 
       // 第 4 参是 target、第 5 参是 editorSave：两者都是必传的位置参数，
       // 顺序写错会让远端保存带上本机目标或丢掉冲突保护。
-      await providersApi.add(newProvider, appId, addToLive, target, editorSave);
+      await providersApi.add(
+        newProvider,
+        appId,
+        liveTarget,
+        target,
+        editorSave,
+      );
       return { provider: newProvider, alreadyExisted: false };
     },
     onSuccess: async (result) => {
@@ -164,6 +171,8 @@ export const useAddProviderMutation = (
 
       if (appId === "hermes") {
         await invalidateHermesProviderCaches(queryClient, target);
+      } else if (appId === "zcode" && target.type === "local") {
+        await invalidateZcodeProviderCaches(queryClient);
       }
 
       if (target.type === "local") {
@@ -216,8 +225,15 @@ export const useAddProviderMutation = (
         }),
       );
     },
-    onSettled: async () => {
-      if (isPiFamilyApp(appId)) {
+    onSettled: async (_data, _error, variables) => {
+      if (
+        appId === "grokbuild" &&
+        target.type === "local" &&
+        (variables.category === "official" ||
+          variables.ensureGrokBuildOfficialSeed)
+      ) {
+        await invalidateGrokCliLoginCaches(queryClient);
+      } else if (isPiFamilyApp(appId)) {
         await invalidatePiProviderCaches(queryClient, appId, target);
       }
     },
@@ -269,6 +285,8 @@ export const useUpdateProviderMutation = (
       }
       if (appId === "hermes") {
         await invalidateHermesProviderCaches(queryClient, target);
+      } else if (appId === "zcode" && target.type === "local") {
+        await invalidateZcodeProviderCaches(queryClient);
       }
       toast.success(
         t("notifications.updateSuccess", {
@@ -299,12 +317,14 @@ export const useUpdateProviderMutation = (
       );
     },
     onSettled: async () => {
-      if (isPiFamilyApp(appId)) {
+      if (appId === "grokbuild" && target.type === "local") {
+        await invalidateGrokCliLoginCaches(queryClient);
+      } else if (isPiFamilyApp(appId)) {
         await invalidatePiProviderCaches(queryClient, appId, target);
       } else if (appId === "kimi") {
         // 默认模型可能在 Kimi Code 里改过：失败时也重读，页面上的「默认」才跟得上
         await queryClient.invalidateQueries({
-          queryKey: ["providers", "kimi"],
+          queryKey: providerQueryKey("kimi", target),
         });
       }
     },
@@ -339,6 +359,8 @@ export const useDeleteProviderMutation = (
 
       if (appId === "hermes") {
         await invalidateHermesProviderCaches(queryClient, target);
+      } else if (appId === "zcode" && target.type === "local") {
+        await invalidateZcodeProviderCaches(queryClient);
       }
 
       if (target.type === "local") {
@@ -384,7 +406,7 @@ export const useDeleteProviderMutation = (
       } else if (appId === "kimi") {
         // 默认模型可能在 Kimi Code 里改过：失败时也重读，页面上的「默认」才跟得上
         await queryClient.invalidateQueries({
-          queryKey: ["providers", "kimi"],
+          queryKey: providerQueryKey("kimi", target),
         });
       }
     },
@@ -440,6 +462,8 @@ export const useSwitchProviderMutation = (
       }
       if (appId === "hermes") {
         await invalidateHermesProviderCaches(queryClient, target);
+      } else if (appId === "zcode" && target.type === "local") {
+        await invalidateZcodeProviderCaches(queryClient);
       }
 
       if (target.type === "local") {
@@ -474,7 +498,9 @@ export const useSwitchProviderMutation = (
       );
     },
     onSettled: async () => {
-      if (isPiFamilyApp(appId)) {
+      if (appId === "grokbuild" && target.type === "local") {
+        await invalidateGrokCliLoginCaches(queryClient);
+      } else if (isPiFamilyApp(appId)) {
         await invalidatePiProviderCaches(queryClient, appId, target);
       }
     },

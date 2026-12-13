@@ -23,6 +23,7 @@ import {
   type FetchedModel,
 } from "@/lib/api/model-fetch";
 import { cn } from "@/lib/utils";
+import { isRedactedSecretValue } from "@/utils/providerConfigUtils";
 import { useProvidersQuery } from "@/lib/query/queries";
 import type { ProviderFormData } from "@/lib/schemas/provider";
 import { piPresetModelSources } from "@/config/presetModelMetadata";
@@ -140,6 +141,7 @@ const baseUrlOf = (config: WorkBuddySettingsConfig) =>
   (config.url ?? "").trim().replace(/\/chat\/completions\/*$/, "");
 
 export function WorkBuddyProviderForm({
+  target,
   providerId,
   initialData,
   onSubmit,
@@ -150,6 +152,10 @@ export function WorkBuddyProviderForm({
   onSubmitReadyChange,
 }: ProviderFormProps) {
   const { t } = useTranslation();
+  const isRemote = target?.type === "remote";
+  const keepRemoteApiKey =
+    isRemote &&
+    isRedactedSecretValue(initialData?.secretReferenceConfig?.apiKey);
   const isDarkMode = useDarkMode();
   // 官方登录卡存的是空对象，表单里的模型字段按默认值补齐（保存时不用它）
   const [config, setConfig] = useState<WorkBuddySettingsConfig>(() =>
@@ -180,7 +186,7 @@ export function WorkBuddyProviderForm({
   // fixed once the provider exists.
   const isEdit = Boolean(initialData);
   const [providerKey, setProviderKey] = useState(providerId ?? "");
-  const { data: existing } = useProvidersQuery("workbuddy");
+  const { data: existing } = useProvidersQuery("workbuddy", { target });
   const keyTaken =
     !isEdit &&
     Object.prototype.hasOwnProperty.call(
@@ -205,8 +211,8 @@ export function WorkBuddyProviderForm({
   const modelIds = models.map((model) => model.id.trim());
   // WorkBuddy 里模型 id 既是唯一键又是发给上游的模型名，一个 id 只能属于一张卡：
   // 别的卡（或用户自己在 WorkBuddy 里加的）已经占用的 id，这里跳过或标出来。
-  const edition = useWorkBuddyEdition();
-  const modelOwnersEnabled = !isOfficial && Boolean(edition);
+  const edition = useWorkBuddyEdition(target);
+  const modelOwnersEnabled = !isRemote && !isOfficial && Boolean(edition);
   const { data: modelOwners } = useQuery({
     queryKey: [...MODEL_OWNERS_KEY, edition],
     queryFn: providersApi.getWorkBuddyModelOwners,
@@ -230,7 +236,7 @@ export function WorkBuddyProviderForm({
     new Set(modelIds).size === modelIds.length;
   const urlValid = /^https?:\/\/\S+$/.test(config.url?.trim() ?? "");
   // 和账号区共用缓存：绑定的号已被删掉时不能保存，要重新选
-  const workbuddyAccountsEnabled = isOfficial && Boolean(edition);
+  const workbuddyAccountsEnabled = !isRemote && isOfficial && Boolean(edition);
   const { data: workbuddyAccounts } = useQuery({
     queryKey: workbuddyStatusKey(edition),
     queryFn: () => authApi.authGetStatus(WORKBUDDY_ACCOUNT_AUTH_PROVIDER),
@@ -263,9 +269,13 @@ export function WorkBuddyProviderForm({
       autoName.current = account.login;
     }
   };
+  const unsupported =
+    isRemote &&
+    (isOfficial ||
+      initialData?.meta?.authBinding?.source === "managed_account");
   useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
+    onSubmitReadyChange?.(!unsupported && ready);
+  }, [unsupported, ready, onSubmitReadyChange]);
 
   const update = (next: WorkBuddySettingsConfig) => {
     setConfig(next);
@@ -322,9 +332,10 @@ export function WorkBuddyProviderForm({
       // Ignore responses for a previous endpoint/key or an unmounted form.
       modelFetchGeneration.current += 1;
     };
-  }, [baseUrl, apiKey]);
+  }, [isRemote, baseUrl, apiKey]);
 
   const handleFetchModels = useCallback(() => {
+    if (isRemote) return;
     if (!baseUrl || !apiKey) {
       showFetchModelsError(null, t, {
         hasApiKey: Boolean(apiKey),
@@ -361,12 +372,12 @@ export function WorkBuddyProviderForm({
           setIsFetchingModels(false);
         }
       });
-  }, [apiKey, baseUrl, t]);
+  }, [isRemote, apiKey, baseUrl, t]);
 
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
     presets: piPresetModelSources,
-    prefetch: fetchedModels.length > 0,
+    prefetch: !isRemote && fetchedModels.length > 0,
   });
   const fillModelMetadataFor = (id: string, silent?: boolean) =>
     fillModelMetadata(
@@ -433,6 +444,7 @@ export function WorkBuddyProviderForm({
     });
   };
 
+  if (unsupported) return <p role="status">{t("remote.localOnly")}</p>;
   return (
     <Form {...form}>
       <form
@@ -493,7 +505,13 @@ export function WorkBuddyProviderForm({
         {!initialData && (
           <ProviderPresetSelector
             selectedPresetId={presetId}
-            presetEntries={PRESET_ENTRIES}
+            presetEntries={
+              isRemote
+                ? PRESET_ENTRIES.filter(
+                    ({ preset }) => preset.category !== "official",
+                  )
+                : PRESET_ENTRIES
+            }
             presetCategoryLabels={{
               custom: t("providerPreset.custom"),
               cn_official: t("providerForm.categoryCnOfficial"),
@@ -567,6 +585,14 @@ export function WorkBuddyProviderForm({
           ) : (
             <>
               <ApiKeySection
+                placeholder={
+                  keepRemoteApiKey
+                    ? {
+                        official: t("apiKeyInput.keepCurrentPlaceholder"),
+                        thirdParty: t("apiKeyInput.keepCurrentPlaceholder"),
+                      }
+                    : undefined
+                }
                 id="workbuddy-api-key"
                 value={config.apiKey}
                 onChange={(apiKey) => update({ ...config, apiKey })}
@@ -612,17 +638,19 @@ export function WorkBuddyProviderForm({
                     </HelpTip>
                   </div>
                   <div className="flex gap-1">
-                    <FetchedModelPicker
-                      models={fetchedModels}
-                      configuredModelIds={modelIds}
-                      onApply={applyFetchedModels}
-                      onFetch={handleFetchModels}
-                      isFetching={isFetchingModels}
-                      metadataSource={{
-                        baseUrl,
-                        presets: piPresetModelSources,
-                      }}
-                    />
+                    {!isRemote && (
+                      <FetchedModelPicker
+                        models={fetchedModels}
+                        configuredModelIds={modelIds}
+                        onApply={applyFetchedModels}
+                        onFetch={handleFetchModels}
+                        isFetching={isFetchingModels}
+                        metadataSource={{
+                          baseUrl,
+                          presets: piPresetModelSources,
+                        }}
+                      />
+                    )}
                     <Button
                       type="button"
                       variant="outline"
@@ -708,7 +736,7 @@ export function WorkBuddyProviderForm({
                                   taken && "border-destructive",
                                 )}
                               />
-                              {fetchedModels.length > 0 && (
+                              {!isRemote && fetchedModels.length > 0 && (
                                 <ModelDropdown
                                   models={fetchedModels}
                                   onSelect={(id) => {

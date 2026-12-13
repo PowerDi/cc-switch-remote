@@ -210,7 +210,7 @@ describe("useUpdateProviderMutation", () => {
         queryKey: ["managed-auth-status", "xai_oauth"],
       });
       expect(invalidateSpy).toHaveBeenCalledWith({
-        queryKey: ["subscription", "quota", "grokbuild"],
+        queryKey: ["subscription", "quota", "local", "grokbuild"],
       });
     },
   );

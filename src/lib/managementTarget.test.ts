@@ -3,6 +3,7 @@ import {
   getManagementTargetKey,
   isRemoteSafeView,
   isRemoteAppSupported,
+  isRemoteProviderAppSupported,
   shouldReadLocalLiveConfig,
 } from "@/lib/managementTarget";
 import type { ManagementTarget } from "@/lib/api";
@@ -43,7 +44,7 @@ describe("management target helpers", () => {
   });
 });
 
-it("keeps unverified apps and the desktop plugin manager out of remote management", () => {
+it("gates config editing on the helper capability without enabling other remote features", () => {
   expect(isRemoteSafeView("plugins")).toBe(false);
   for (const app of [
     "dsh",
@@ -55,8 +56,12 @@ it("keeps unverified apps and the desktop plugin manager out of remote managemen
     "claude-desktop",
     "agy",
     "kimi",
-  ] as const)
+  ] as const) {
     expect(isRemoteAppSupported(app, true)).toBe(false);
+    expect(isRemoteProviderAppSupported(app, true, false)).toBe(false);
+    expect(isRemoteProviderAppSupported(app, false, true)).toBe(true);
+  }
+  expect(isRemoteProviderAppSupported("omp", false, true)).toBe(false);
   expect(isRemoteAppSupported("omp", false)).toBe(false);
   expect(isRemoteAppSupported("omp", true)).toBe(true);
   expect(isRemoteAppSupported("codex", false)).toBe(true);

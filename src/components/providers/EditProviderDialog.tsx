@@ -20,7 +20,11 @@ import {
   type ManagementTarget,
   type AuthCenterTarget,
 } from "@/lib/api";
-import { LOCAL_MANAGEMENT_TARGET } from "@/lib/managementTarget";
+import { useTargetAsyncGeneration } from "@/hooks/useTargetAsyncGeneration";
+import {
+  isRemoteConfigOnlyApp,
+  LOCAL_MANAGEMENT_TARGET,
+} from "@/lib/managementTarget";
 import {
   extractCodexExperimentalBearerToken,
   hideRemoteProviderConfigSecretsForDisplay,
@@ -123,7 +127,37 @@ const reconcileCodexLiveAuth = (
   };
 };
 
-export function EditProviderDialog({
+export function EditProviderDialog(props: EditProviderDialogProps) {
+  if (props.target?.type === "remote" && isRemoteConfigOnlyApp(props.appId)) {
+    return <RemoteEditProviderDialog {...props} target={props.target} />;
+  }
+  return <EditProviderPanel {...props} />;
+}
+
+function RemoteEditProviderDialog(
+  props: EditProviderDialogProps & { target: ManagementTarget },
+) {
+  const { revision, capture, isCurrent } = useTargetAsyncGeneration(
+    props.target,
+  );
+  const session = capture();
+  const supported = useTargetCapability(
+    props.target,
+    "provider-config-v4",
+    props.open,
+  );
+  return supported ? (
+    <EditProviderPanel
+      key={[revision, props.appId, props.provider?.id].join(":")}
+      {...props}
+      onOpenChange={(open) => {
+        if (isCurrent(session)) props.onOpenChange(open);
+      }}
+    />
+  ) : null;
+}
+
+function EditProviderPanel({
   open,
   provider,
   onOpenChange,
@@ -137,6 +171,7 @@ export function EditProviderDialog({
   const { t } = useTranslation();
   // 远端编辑器投影由 helper 提供；旧 helper 没有该能力时退回库里那一行，不报底层错误。
   const isRemoteTarget = target.type === "remote";
+  const configOnly = isRemoteTarget && isRemoteConfigOnlyApp(appId);
   const usesRemoteEditorView = useTargetCapability(
     target,
     "provider-editor",
@@ -231,7 +266,9 @@ export function EditProviderDialog({
             target,
           );
           if (!cancelled) {
-            setEditorView(view);
+            // agy liveConfig contains global settings including plugins. The
+            // remote form edits the projected provider fields only.
+            setEditorView(configOnly && appId === "agy" ? null : view);
             setLiveSettings(view.settings);
           }
         } catch (error) {
@@ -346,6 +383,7 @@ export function EditProviderDialog({
     isProxyTakeover,
     target,
     usesRemoteEditorView,
+    configOnly,
   ]); // 只依赖 provider.id，不依赖整个 provider 对象
 
   const initialSettingsConfig = useMemo(() => {
@@ -460,10 +498,16 @@ export function EditProviderDialog({
         });
         closeDialog();
       };
-      await submitWithConflictRetry(submit);
+      try {
+        await submitWithConflictRetry(submit);
+      } catch (error) {
+        // The mutation displays the error. Keep the remote draft open for retry.
+        if (!configOnly) throw error;
+      }
     },
     [
       appId,
+      configOnly,
       onSubmit,
       closeDialog,
       provider,
@@ -552,7 +596,7 @@ export function EditProviderDialog({
           submitLabel={t("common.save")}
           onSubmit={handleSubmit}
           onCancel={closeDialog}
-          onManageAuthAccounts={setAuthSettingsTarget}
+          onManageAuthAccounts={configOnly ? undefined : setAuthSettingsTarget}
           onSubmittingChange={setIsFormSubmitting}
           onSubmitReadyChange={handleSubmitReadyChange}
           initialData={initialData}
@@ -565,11 +609,13 @@ export function EditProviderDialog({
         />
       )}
       {conflictDialog}
-      <AuthSettingsPanel
-        target={authSettingsTarget}
-        managementTarget={target}
-        onClose={() => setAuthSettingsTarget(null)}
-      />
+      {!configOnly && (
+        <AuthSettingsPanel
+          target={authSettingsTarget}
+          managementTarget={target}
+          onClose={() => setAuthSettingsTarget(null)}
+        />
+      )}
     </FullScreenPanel>
   );
 }

@@ -34,6 +34,7 @@ import type { AppId, ManagementTarget } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
 import {
   getManagementTargetKey,
+  isRemoteConfigOnlyApp,
   LOCAL_MANAGEMENT_TARGET,
 } from "@/lib/managementTarget";
 import { openclawKeys } from "@/hooks/useOpenClaw";
@@ -143,6 +144,7 @@ export function ProviderList({
 }: ProviderListProps) {
   const { t } = useTranslation();
   const isLocalTarget = target.type === "local";
+  const configOnly = !isLocalTarget && isRemoteConfigOnlyApp(appId);
   const opencodeDefaultSupported = useTargetCapability(
     target,
     "opencode-default-model",
@@ -231,7 +233,7 @@ export function ProviderList({
   const { data: zcodeLiveIds, isPending: isZcodeLiveIdsPending } =
     useZcodeLiveProviderIds(isLocalTarget && appId === "zcode");
   const isLiveMembershipPending =
-    (appId === "zcode" && isZcodeLiveIdsPending) ||
+    (isLocalTarget && appId === "zcode" && isZcodeLiveIdsPending) ||
     (appId === "opencode" && isOpencodeLiveIdsPending) ||
     (appId === "openclaw" && isOpenclawLiveIdsPending) ||
     (appId === "hermes" && isHermesLiveIdsPending) ||
@@ -399,7 +401,9 @@ export function ProviderList({
     target,
   );
   const dshAccountCard =
-    appId === "dsh" && dshAccount?.signedIn ? dshAccount : null;
+    isLocalTarget && appId === "dsh" && dshAccount?.signedIn
+      ? dshAccount
+      : null;
   const showDshAccountCard = Boolean(
     dshAccountCard &&
       (!searchKeyword ||
@@ -419,6 +423,18 @@ export function ProviderList({
   }, [isSearchOpen, searchTerm, searchIndex, sortedProviders]);
 
   const sections = useMemo<ProviderSection[]>(() => {
+    if (configOnly) {
+      return [
+        {
+          key: "custom",
+          title: t("appsPage.providerConfigOnly"),
+          items: filteredProviders.map((provider) => ({
+            provider,
+            presentation: { chips: [], buttons: [], editOnly: true },
+          })),
+        },
+      ];
+    }
     if (switchMode) {
       // 队列按没过滤的全部供应商剔掉已不存在的 id：序号和上下移要按完整队列算，
       // 搜索只决定画哪些卡
@@ -543,6 +559,7 @@ export function ProviderList({
     appId,
     t,
     sortedProviders,
+    configOnly,
     filteredProviders,
     onSwitch,
     onOpenTerminal,
@@ -602,7 +619,10 @@ export function ProviderList({
           appId={appId}
           onCreate={isPiFamilyApp(appId) ? undefined : onCreate}
           onImport={
-            isPiFamilyApp(appId) || appId === "mcode" || appId === "kimi"
+            configOnly ||
+            isPiFamilyApp(appId) ||
+            appId === "mcode" ||
+            appId === "kimi"
               ? undefined
               : () => importMutation.mutate()
           }
@@ -814,7 +834,10 @@ function SortableProviderCard(props: SortableProviderCardProps) {
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: props.provider.id });
+  } = useSortable({
+    id: props.provider.id,
+    disabled: props.presentation.editOnly,
+  });
 
   const style: CSSProperties = {
     transform: CSS.Translate.toString(transform),
@@ -827,7 +850,11 @@ function SortableProviderCard(props: SortableProviderCardProps) {
     <div ref={setNodeRef} style={style}>
       <ProviderCard
         {...props}
-        dragHandleProps={{ attributes, listeners, isDragging }}
+        dragHandleProps={
+          props.presentation.editOnly
+            ? undefined
+            : { attributes, listeners, isDragging }
+        }
       />
     </div>
   );

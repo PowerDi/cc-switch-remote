@@ -711,104 +711,60 @@ describe("ClaudeDesktopProviderForm", () => {
     });
   });
 
-  it("远程 Claude Desktop Codex OAuth 表单使用远程目标的账号状态", () => {
-    const target: ManagementTarget = {
-      type: "remote",
-      profile: {
-        id: "remote-host",
-        name: "Remote Host",
-        host: "192.168.1.20",
-        port: 22,
-        username: "root",
-        authMethod: { type: "password" },
-        helperPath: "~/.local/bin/cc-switch-remote-helper",
-        createdAt: 1,
-        updatedAt: 1,
-      },
-      secret: { password: "secret" },
-    };
+  const target: ManagementTarget = {
+    type: "remote",
+    profile: {
+      id: "remote-host",
+      name: "Remote Host",
+      host: "192.168.1.20",
+      port: 22,
+      username: "root",
+      authMethod: { type: "password" },
+      helperPath: "~/.local/bin/cc-switch-remote-helper",
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    secret: { password: "secret" },
+  };
 
+  it("blocks remote managed accounts and proxy-only providers", () => {
     renderForm(
       {
-        name: "Codex OAuth",
-        category: "aggregator",
-        settingsConfig: {
-          env: {
-            ANTHROPIC_BASE_URL: "https://chatgpt.com/backend-api/codex",
-          },
-        },
-        meta: {
-          claudeDesktopMode: "proxy",
-          providerType: "codex_oauth",
-        },
+        name: "Managed",
+        meta: { providerType: "codex_oauth", claudeDesktopMode: "proxy" },
       },
       vi.fn(),
       { target },
     );
-
-    expect(codexOAuthSectionMock).toHaveBeenCalledWith(
-      expect.objectContaining({ target }),
-    );
+    expect(codexOAuthSectionMock).not.toHaveBeenCalled();
+    expect(document.getElementById("provider-form")).toBeNull();
   });
-
-  it("远程编辑 Claude Desktop 供应商时 API Key 留空也使用远端已存密钥获取模型", async () => {
-    const target: ManagementTarget = {
-      type: "remote",
-      profile: {
-        id: "remote-host",
-        name: "Remote Host",
-        host: "192.168.1.20",
-        port: 22,
-        username: "root",
-        authMethod: { type: "password" },
-        helperPath: "~/.local/bin/cc-switch-remote-helper",
-        createdAt: 1,
-        updatedAt: 1,
-      },
-      secret: { password: "secret" },
-    };
-
-    renderForm(
+  it("preserves the remote API key field without exposing routes or local probes", async () => {
+    const { onSubmit } = renderForm(
       {
-        name: "Remote Claude Desktop",
+        name: "Remote",
         settingsConfig: {
           env: {
+            ANTHROPIC_API_KEY: "",
             ANTHROPIC_BASE_URL: "https://api.example.com",
-            ANTHROPIC_AUTH_TOKEN: "",
           },
         },
-        meta: {
-          claudeDesktopMode: "direct",
-          claudeDesktopModelRoutes: {
-            "claude-sonnet-5": { model: "claude-sonnet-5" },
-          },
-        },
+        secretReferenceConfig: { env: { ANTHROPIC_API_KEY: "[redacted]" } },
       },
       vi.fn(),
-      { providerId: "remote-claude-desktop-provider", target },
+      { providerId: "fixture", target },
     );
-
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /providerForm\.fetchModels|获取模型/,
-      }),
-    );
-
-    await waitFor(() => {
-      expect(
-        modelFetchApiMock.fetchModelsForProviderConfig,
-      ).toHaveBeenCalledWith({
-        app: "claude-desktop",
-        providerId: "remote-claude-desktop-provider",
-        target,
-        baseUrl: "https://api.example.com",
-        apiKey: "",
-      });
+    expect(
+      screen.queryByRole("button", { name: /providerForm.fetchModels/ }),
+    ).toBeNull();
+    expect(document.getElementById("claude-desktop-model-mode")).toBeNull();
+    fireEvent.submit(document.getElementById("provider-form")!);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    const { settingsConfig, meta } = onSubmit.mock.calls[0][0];
+    expect(JSON.parse(settingsConfig).env).toEqual({
+      ANTHROPIC_API_KEY: "",
+      ANTHROPIC_BASE_URL: "https://api.example.com",
     });
-    expect(modelFetchApiMock.showFetchModelsError).not.toHaveBeenCalledWith(
-      null,
-      expect.anything(),
-      expect.objectContaining({ hasApiKey: false }),
-    );
+    expect(meta.claudeDesktopMode).toBe("direct");
   });
 });

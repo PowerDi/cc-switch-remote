@@ -7,6 +7,8 @@ import {
   getManagementTargetKey,
   LOCAL_MANAGEMENT_TARGET,
   isRemoteAppSupported,
+  isRemoteProviderAppSupported,
+  isRemoteConfigOnlyApp,
 } from "@/lib/managementTarget";
 import { useTargetCapability } from "@/hooks/useTargetCapability";
 import { useQueryClient } from "@tanstack/react-query";
@@ -232,6 +234,7 @@ function RemoteAppsPage({
 }: AppsPageProps & { target: ManagementTarget }) {
   const toolsSupported = useTargetCapability(target, "tools");
   const ompSupported = useTargetCapability(target, "omp");
+  const configSupported = useTargetCapability(target, "provider-config-v4");
   const epoch = useTargetConnectionEpoch(target);
   return (
     <AppsPageContent
@@ -242,9 +245,11 @@ function RemoteAppsPage({
         epoch,
         toolsSupported,
         ompSupported,
+        configSupported,
       ].join(":")}
       toolsSupported={toolsSupported}
       ompSupported={ompSupported}
+      configSupported={configSupported}
     />
   );
 }
@@ -263,9 +268,11 @@ function AppsPageContent({
   localSettingsState,
   toolsSupported = true,
   ompSupported = true,
+  configSupported = false,
 }: AppsPageProps & {
   toolsSupported?: boolean;
   ompSupported?: boolean;
+  configSupported?: boolean;
   localSettingsState?: Pick<
     ReturnType<typeof useSettings>,
     "settings" | "updateSettings" | "autoSaveSettings"
@@ -427,7 +434,7 @@ function AppsPageContent({
     !isRemoteTarget && displayOrder.hasInstalledGrouping;
   const orderedApps = isRemoteTarget
     ? orderAppIds(settings?.appOrder).filter((app) =>
-        isRemoteAppSupported(app, ompSupported),
+        isRemoteProviderAppSupported(app, ompSupported, configSupported),
       )
     : displayOrder.orderedApps;
   // 拖动仍更新完整的基准顺序，分组只影响展示。
@@ -672,7 +679,19 @@ function AppsPageContent({
     );
 
   const renderRow = (row: Row, section: RowSection["key"]) =>
-    row.kind === "zcode" ? (
+    isRemoteTarget && isRemoteConfigOnlyApp(rowKey(row)) ? (
+      <AppRow
+        key={rowKey(row)}
+        app={rowKey(row)}
+        name={<span className="truncate">{APP_DISPLAY_NAME[rowKey(row)]}</span>}
+        version={
+          <span className="text-caption text-fg-2">
+            {t("appsPage.providerConfigOnly")}
+          </span>
+        }
+        visibility={visibilitySwitch(rowKey(row))}
+      />
+    ) : row.kind === "zcode" ? (
       <AppRow
         key="zcode"
         app="zcode"

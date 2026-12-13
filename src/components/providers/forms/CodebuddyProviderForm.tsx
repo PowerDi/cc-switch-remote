@@ -19,6 +19,7 @@ import {
   showFetchModelsError,
   type FetchedModel,
 } from "@/lib/api/model-fetch";
+import { isRedactedSecretValue } from "@/utils/providerConfigUtils";
 import { useProvidersQuery } from "@/lib/query/queries";
 import type { ProviderFormData } from "@/lib/schemas/provider";
 import {
@@ -101,6 +102,7 @@ export const codebuddyModelsBase = (
 };
 
 export function CodebuddyProviderForm({
+  target,
   providerId,
   initialData,
   onSubmit,
@@ -111,6 +113,10 @@ export function CodebuddyProviderForm({
   onSubmitReadyChange,
 }: ProviderFormProps) {
   const { t } = useTranslation();
+  const isRemote = target?.type === "remote";
+  const keepRemoteApiKey =
+    isRemote &&
+    isRedactedSecretValue(initialData?.secretReferenceConfig?.apiKey);
   const isDarkMode = useDarkMode();
   const [config, setConfig] = useState<CodebuddyModelConfig>(
     initialData?.settingsConfig
@@ -140,7 +146,7 @@ export function CodebuddyProviderForm({
   // is fixed once the model exists.
   const isEdit = Boolean(initialData);
   const [modelId, setModelId] = useState(providerId ?? "");
-  const { data: existing } = useProvidersQuery("codebuddy");
+  const { data: existing } = useProvidersQuery("codebuddy", { target });
   const trimmedId = modelId.trim();
   const keyTaken =
     !isEdit &&
@@ -181,9 +187,13 @@ export function CodebuddyProviderForm({
     },
     [form],
   );
+  const unsupported =
+    isRemote &&
+    (isOfficial ||
+      initialData?.meta?.authBinding?.source === "managed_account");
   useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
+    onSubmitReadyChange?.(!unsupported && ready);
+  }, [unsupported, ready, onSubmitReadyChange]);
 
   const configRef = useLatestRef(config);
   const modelIdRef = useLatestRef(trimmedId);
@@ -235,8 +245,9 @@ export function CodebuddyProviderForm({
       // 地址、Key、接口类型或预设变了，已获取的列表和在途请求的结果都不再适用。
       fetchGeneration.current += 1;
     };
-  }, [url, apiKey, api, presetId]);
+  }, [isRemote, url, apiKey, api, presetId]);
   const handleFetchModels = useCallback(() => {
+    if (isRemote) return;
     const endpoint = url.trim();
     const key = apiKey.trim();
     if (!endpoint || !key) {
@@ -270,12 +281,12 @@ export function CodebuddyProviderForm({
       .finally(() => {
         if (generation === fetchGeneration.current) setIsFetchingModels(false);
       });
-  }, [url, apiKey, t]);
+  }, [isRemote, url, apiKey, t]);
 
   const fillModelMetadata = useModelMetadataFill({
     baseUrl: url,
     presets: codebuddyPresetModelSources,
-    prefetch: fetchedModels.length > 0,
+    prefetch: !isRemote && fetchedModels.length > 0,
   });
   const selectFetchedModel = (id: string) => {
     setModelId(id);
@@ -292,6 +303,7 @@ export function CodebuddyProviderForm({
   };
   const [expanded, setExpanded] = useState(false);
 
+  if (unsupported) return <p role="status">{t("remote.localOnly")}</p>;
   return (
     <Form {...form}>
       <form
@@ -353,7 +365,13 @@ export function CodebuddyProviderForm({
         {!initialData && (
           <ProviderPresetSelector
             selectedPresetId={presetId}
-            presetEntries={PRESET_ENTRIES}
+            presetEntries={
+              isRemote
+                ? PRESET_ENTRIES.filter(
+                    ({ preset }) => preset.category !== "official",
+                  )
+                : PRESET_ENTRIES
+            }
             presetCategoryLabels={{
               custom: t("providerPreset.custom"),
               official: t("providerForm.categoryOfficial"),
@@ -400,7 +418,9 @@ export function CodebuddyProviderForm({
                 partnerPromotionKey={preset?.partnerPromotionKey}
                 placeholder={{
                   official: t("codebuddy.apiKeyPlaceholder"),
-                  thirdParty: t("codebuddy.apiKeyPlaceholder"),
+                  thirdParty: keepRemoteApiKey
+                    ? t("apiKeyInput.keepCurrentPlaceholder")
+                    : t("codebuddy.apiKeyPlaceholder"),
                 }}
               />
               <div className="space-y-2">
@@ -439,7 +459,7 @@ export function CodebuddyProviderForm({
                       {t("codebuddy.modelsHint")}
                     </HelpTip>
                   </div>
-                  {!isEdit && (
+                  {!isRemote && !isEdit && (
                     <Button
                       type="button"
                       variant="outline"
@@ -496,7 +516,7 @@ export function CodebuddyProviderForm({
                           autoComplete="off"
                           className="min-w-0 flex-1"
                         />
-                        {!isEdit && fetchedModels.length > 0 && (
+                        {!isEdit && !isRemote && fetchedModels.length > 0 && (
                           <ModelDropdown
                             models={fetchedModels}
                             onSelect={selectFetchedModel}

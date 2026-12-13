@@ -64,6 +64,8 @@ function ModelIdInput({
 }
 
 interface ZCodeFormFieldsProps {
+  configOnly?: boolean;
+  apiKeyPlaceholder?: string;
   // Provider Kind
   kind: string;
   onKindChange: (value: string) => void;
@@ -100,6 +102,8 @@ interface ZCodeFormFieldsProps {
 }
 
 export function ZCodeFormFields({
+  configOnly = false,
+  apiKeyPlaceholder,
   kind,
   onKindChange,
   name,
@@ -268,7 +272,7 @@ export function ZCodeFormFields({
     onModelsChange(newModels);
     // fill 的「当场」一拨在父组件重渲染前运行，先把 ref 对齐到刚提交的行。
     modelsRef.current = newModels;
-    fillModelMetadataFor(newKey, newKey);
+    if (!configOnly) fillModelMetadataFor(newKey, newKey);
     if (expandedModels.has(oldKey)) {
       setExpandedModels((prev) => {
         const next = new Set(prev);
@@ -374,6 +378,11 @@ export function ZCodeFormFields({
       <ApiKeySection
         value={apiKey}
         onChange={onApiKeyChange}
+        placeholder={
+          apiKeyPlaceholder
+            ? { official: "", thirdParty: apiKeyPlaceholder }
+            : undefined
+        }
         category={category}
         shouldShowLink={shouldShowApiKeyLink}
         websiteUrl={websiteUrl}
@@ -392,12 +401,13 @@ export function ZCodeFormFields({
           help={t("zcode.baseUrlHint", {
             defaultValue: "The base URL for the API endpoint.",
           })}
+          showManageButton={!configOnly}
           onManageClick={() => onEndpointModalToggle(true)}
         />
       </div>
 
       {/* 端点测速弹窗 */}
-      {isEndpointModalOpen && (
+      {!configOnly && isEndpointModalOpen && (
         <EndpointSpeedTest
           appId="zcode"
           providerId={providerId}
@@ -417,14 +427,16 @@ export function ZCodeFormFields({
         <div className="flex items-center justify-between">
           <FormLabel>{t("zcode.models", { defaultValue: "Models" })}</FormLabel>
           <div className="flex gap-1">
-            <FetchedModelPicker
-              models={fetchedModels}
-              configuredModelIds={Object.keys(models)}
-              onApply={handleApplyFetchedModels}
-              onFetch={handleFetchModels}
-              isFetching={isFetchingModels}
-              metadataSource={{ baseUrl }}
-            />
+            {!configOnly && (
+              <FetchedModelPicker
+                models={fetchedModels}
+                configuredModelIds={Object.keys(models)}
+                onApply={handleApplyFetchedModels}
+                onFetch={handleFetchModels}
+                isFetching={isFetchingModels}
+                metadataSource={{ baseUrl }}
+              />
+            )}
             <Button
               type="button"
               variant="outline"

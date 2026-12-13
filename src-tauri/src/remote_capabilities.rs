@@ -11,6 +11,8 @@ pub const REMOTE_HELPER_CAPABILITIES: &[&str] = &[
     // `update-editor` reuse the desktop EditorSave path (redacted view,
     // restored base, row rollback when the live write fails).
     "provider-editor",
+    // Remote-adapted: custom configuration only, with no account or routing controls.
+    "provider-config-v4",
     "profiles",
     // The legacy TOML patch command was retired upstream.
     "omo",

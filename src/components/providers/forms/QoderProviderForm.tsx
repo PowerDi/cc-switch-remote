@@ -28,6 +28,7 @@ import {
 import type { QoderModel, QoderProvider } from "@/lib/api/qoder";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
+import { isRedactedSecretValue } from "@/utils/providerConfigUtils";
 import { useProvidersQuery } from "@/lib/query/queries";
 import type { ProviderFormData } from "@/lib/schemas/provider";
 import type { ProviderCategory } from "@/types";
@@ -143,6 +144,7 @@ function finalize(config: QoderProvider, name: string): QoderProvider {
 }
 
 export function QoderProviderForm({
+  target,
   providerId,
   initialData,
   onSubmit,
@@ -155,7 +157,11 @@ export function QoderProviderForm({
   onManageAuthAccounts,
 }: ProviderFormProps) {
   const { t } = useTranslation();
-  const edition = useQoderEdition() ?? "global";
+  const isRemote = target?.type === "remote";
+  const keepRemoteApiKey =
+    isRemote &&
+    isRedactedSecretValue(initialData?.secretReferenceConfig?.apiKey);
+  const edition = useQoderEdition(target) ?? "global";
   const isEdit = Boolean(initialData);
   // 官方账号卡：登录和删除都在授权中心，这里只改名字、备注这些卡片信息
   const isOfficial = isEdit && initialData?.category === "official";
@@ -173,9 +179,10 @@ export function QoderProviderForm({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const { data: existing } = useProvidersQuery("qoder");
+  const { data: existing } = useProvidersQuery("qoder", { target });
   const step = usePresetStep();
-  const isAccountLogin = !isEdit && presetId === QODER_ACCOUNT_PRESET_ID;
+  const isAccountLogin =
+    !isRemote && !isEdit && presetId === QODER_ACCOUNT_PRESET_ID;
   const showAccountLogin = isAccountLogin && (!step || step.step === "form");
   useEffect(() => {
     onAccountLoginChange?.(showAccountLogin);
@@ -222,9 +229,13 @@ export function QoderProviderForm({
           /^https?:\/\//.test(config.baseUrl.trim()) &&
           modelsValid,
       );
+  const unsupported =
+    isRemote &&
+    (isOfficial ||
+      initialData?.meta?.authBinding?.source === "managed_account");
   useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
+    onSubmitReadyChange?.(!unsupported && ready);
+  }, [unsupported, ready, onSubmitReadyChange]);
   const configRef = useLatestRef(config);
   const update = (next: QoderProvider) => {
     configRef.current = next;
@@ -269,8 +280,9 @@ export function QoderProviderForm({
       // 地址、Key 或协议变了，旧请求的结果不再适用。
       modelFetchGeneration.current += 1;
     };
-  }, [protocol, baseUrl, apiKey]);
+  }, [isRemote, protocol, baseUrl, apiKey]);
   const handleFetchModels = useCallback(() => {
+    if (isRemote) return;
     const endpoint = baseUrl.trim();
     if (!endpoint || !apiKey) {
       showFetchModelsError(null, t, {
@@ -304,12 +316,12 @@ export function QoderProviderForm({
           setIsFetchingModels(false);
         }
       });
-  }, [apiKey, baseUrl, protocol, t]);
+  }, [isRemote, apiKey, baseUrl, protocol, t]);
 
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
     presets: piPresetModelSources,
-    prefetch: fetchedModels.length > 0,
+    prefetch: !isRemote && fetchedModels.length > 0,
   });
   // 补全可能晚到：读最新的配置，确认这一行仍是这个模型再补。
   const fillModelMetadataFor = (index: number, id: string, silent?: boolean) =>
@@ -346,10 +358,17 @@ export function QoderProviderForm({
   const presetSelector = (
     <ProviderPresetSelector
       selectedPresetId={presetId}
-      presetEntries={[
-        { id: QODER_ACCOUNT_PRESET_ID, preset: qoderAccountPreset(edition) },
-        ...PRESETS,
-      ]}
+      presetEntries={
+        isRemote
+          ? PRESETS
+          : [
+              {
+                id: QODER_ACCOUNT_PRESET_ID,
+                preset: qoderAccountPreset(edition),
+              },
+              ...PRESETS,
+            ]
+      }
       presetCategoryLabels={{
         custom: t("providerPreset.custom"),
         cn_official: t("providerForm.categoryCnOfficial"),
@@ -387,6 +406,7 @@ export function QoderProviderForm({
       {t("qoder.manageAccounts")}
     </Button>
   );
+  if (unsupported) return <p role="status">{t("remote.localOnly")}</p>;
   if (isAccountLogin) {
     return (
       <Form {...form}>
@@ -553,6 +573,14 @@ export function QoderProviderForm({
               </div>
               <div className="space-y-1">
                 <ApiKeySection
+                  placeholder={
+                    keepRemoteApiKey
+                      ? {
+                          official: t("apiKeyInput.keepCurrentPlaceholder"),
+                          thirdParty: t("apiKeyInput.keepCurrentPlaceholder"),
+                        }
+                      : undefined
+                  }
                   id="qoder-api-key"
                   value={config.apiKey}
                   onChange={(value) => updateProvider({ apiKey: value })}
@@ -581,17 +609,19 @@ export function QoderProviderForm({
                     </HelpTip>
                   </div>
                   <div className="flex gap-1">
-                    <FetchedModelPicker
-                      models={fetchedModels}
-                      configuredModelIds={models.map((model) => model.model)}
-                      onApply={handleApplyFetchedModels}
-                      onFetch={handleFetchModels}
-                      isFetching={isFetchingModels}
-                      metadataSource={{
-                        baseUrl,
-                        presets: piPresetModelSources,
-                      }}
-                    />
+                    {!isRemote && (
+                      <FetchedModelPicker
+                        models={fetchedModels}
+                        configuredModelIds={models.map((model) => model.model)}
+                        onApply={handleApplyFetchedModels}
+                        onFetch={handleFetchModels}
+                        isFetching={isFetchingModels}
+                        metadataSource={{
+                          baseUrl,
+                          presets: piPresetModelSources,
+                        }}
+                      />
+                    )}
                     <Button
                       type="button"
                       variant="outline"
@@ -652,7 +682,7 @@ export function QoderProviderForm({
                               aria-label={t("opencode.modelId")}
                               className="min-w-0 flex-1"
                             />
-                            {fetchedModels.length > 0 && (
+                            {!isRemote && fetchedModels.length > 0 && (
                               <ModelDropdown
                                 models={fetchedModels}
                                 onSelect={(id) => {
@@ -836,7 +866,7 @@ export function QoderProviderForm({
             </>
           )}
         </fieldset>
-        {!isOfficial && (
+        {!isRemote && !isOfficial && (
           <NativeConfigEditor
             appId="qoder"
             file="settings.json"

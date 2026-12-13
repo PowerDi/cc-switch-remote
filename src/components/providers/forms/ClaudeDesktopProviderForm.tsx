@@ -82,6 +82,10 @@ import {
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import type { ManagedAuthProvider, ManagementTarget } from "@/lib/api";
 import { useCopilotAuth, useCodexOauth, useXaiOauth } from "./hooks";
+import {
+  getDisplaySecretValue,
+  isRedactedSecretValue,
+} from "@/utils/providerConfigUtils";
 import { isOAuthProviderType } from "@/config/constants";
 import {
   ClaudeReasoningEffortField,
@@ -109,7 +113,7 @@ type PresetEntry = {
 export interface ClaudeDesktopProviderFormProps {
   /** 远端目标下模型拉取需要已保存的供应商行 */
   providerId?: string;
-  /** 管理目标：默认本机；远端目标时账号状态与模型拉取走 helper */
+  /** 远端只开放自定义直连配置。 */
   target?: ManagementTarget;
   submitLabel: string;
   onSubmit: (values: ClaudeDesktopProviderFormValues) => Promise<void> | void;
@@ -120,6 +124,7 @@ export interface ClaudeDesktopProviderFormProps {
     websiteUrl?: string;
     notes?: string;
     settingsConfig?: Record<string, unknown>;
+    secretReferenceConfig?: Record<string, unknown>;
     category?: ProviderCategory;
     meta?: ProviderMeta;
     icon?: string;
@@ -272,7 +277,35 @@ function defaultRouteRows(
   );
 }
 
-export function ClaudeDesktopProviderForm({
+export function ClaudeDesktopProviderForm(
+  props: ClaudeDesktopProviderFormProps,
+) {
+  const { t } = useTranslation();
+  if (props.target?.type !== "remote")
+    return <DesktopFormWithAccounts {...props} />;
+  const initial = props.initialData;
+  if (
+    initial?.category === "official" ||
+    initial?.meta?.claudeDesktopMode === "proxy" ||
+    initial?.meta?.authBinding?.source === "managed_account" ||
+    isOAuthProviderType(initial?.meta?.providerType)
+  ) {
+    return <p role="status">{t("remote.unsupportedFeature")}</p>;
+  }
+  return <DesktopForm {...props} />;
+}
+
+function DesktopFormWithAccounts(props: ClaudeDesktopProviderFormProps) {
+  const copilot = useCopilotAuth(undefined, props.target);
+  const codex = useCodexOauth(props.target);
+  const xai = useXaiOauth(props.target);
+  return <DesktopForm {...props} copilot={copilot} codex={codex} xai={xai} />;
+}
+
+function DesktopForm({
+  copilot,
+  codex,
+  xai,
   providerId,
   target = { type: "local" },
   submitLabel,
@@ -282,7 +315,14 @@ export function ClaudeDesktopProviderForm({
   initialData,
   showButtons = true,
   onManageAuthAccounts,
-}: ClaudeDesktopProviderFormProps) {
+}: ClaudeDesktopProviderFormProps & {
+  copilot?: ReturnType<typeof useCopilotAuth>;
+  codex?: ReturnType<typeof useCodexOauth>;
+  xai?: ReturnType<typeof useXaiOauth>;
+}) {
+  const configOnly = target.type === "remote";
+  const keyReference =
+    initialData?.secretReferenceConfig ?? initialData?.settingsConfig;
   const { t } = useTranslation();
   const initialMode = isOAuthProviderType(initialData?.meta?.providerType)
     ? "proxy"
@@ -302,14 +342,20 @@ export function ClaudeDesktopProviderForm({
     envString(initialData?.settingsConfig, "ANTHROPIC_BASE_URL"),
   );
   const [apiKey, setApiKey] = useState(
-    envString(initialData?.settingsConfig, "ANTHROPIC_AUTH_TOKEN") ||
-      envString(initialData?.settingsConfig, "ANTHROPIC_API_KEY"),
+    getDisplaySecretValue(
+      envString(initialData?.settingsConfig, "ANTHROPIC_AUTH_TOKEN") ||
+        envString(initialData?.settingsConfig, "ANTHROPIC_API_KEY"),
+    ),
   );
   const [apiKeyField, setApiKeyField] = useState<ApiKeyField>(() =>
-    envString(initialData?.settingsConfig, "ANTHROPIC_API_KEY")
+    envString(keyReference, "ANTHROPIC_API_KEY")
       ? "ANTHROPIC_API_KEY"
       : "ANTHROPIC_AUTH_TOKEN",
   );
+  const keepStoredKey =
+    configOnly &&
+    !!providerId &&
+    isRedactedSecretValue(envString(keyReference, apiKeyField));
   const [customUserAgent, setCustomUserAgent] = useState(
     initialData?.meta?.customUserAgent ?? "",
   );
@@ -418,8 +464,16 @@ export function ClaudeDesktopProviderForm({
           id: `claude-desktop-${index}`,
           preset,
         }))
-        .filter((entry) => !entry.preset.hidden),
-    [],
+        .filter(
+          ({ preset }) =>
+            !preset.hidden &&
+            (!configOnly ||
+              (preset.category !== "official" &&
+                preset.mode === "direct" &&
+                !preset.requiresOAuth &&
+                !preset.providerType)),
+        ),
+    [configOnly],
   );
 
   const presetCategoryLabels: Record<string, string> = useMemo(
@@ -451,16 +505,16 @@ export function ClaudeDesktopProviderForm({
     ? fetchedModels
     : fetchedModels.filter((model) => !model.isCopilotAuto);
   const { isAuthenticated: isCopilotAuthenticated, accounts: copilotAccounts } =
-    useCopilotAuth(undefined, target);
+    copilot ?? { isAuthenticated: false, accounts: [] };
   const {
     isAuthenticated: isCodexOauthAuthenticated,
     defaultAccountId: codexOauthDefaultAccountId,
     accounts: codexOauthAccounts,
-  } = useCodexOauth(target);
+  } = codex ?? { isAuthenticated: false, accounts: [], defaultAccountId: null };
   const {
     isAuthenticated: isXaiOauthAuthenticated,
     accounts: xaiOauthAccounts,
-  } = useXaiOauth(target);
+  } = xai ?? { isAuthenticated: false, accounts: [] };
   const isOfficial =
     initialData?.category === "official" ||
     activePreset?.category === "official";
@@ -470,7 +524,8 @@ export function ClaudeDesktopProviderForm({
   const effectiveMode: "direct" | "proxy" = usesManagedOAuth ? "proxy" : mode;
   const needsModelMapping = effectiveMode === "proxy";
   // 直连卡也能当路由、进聚合，所以不看接入方式；Copilot 的转发会跳过 UA 和请求覆盖。
-  const supportsRequestOverrides = !isOfficial && !usesAutomaticCopilotFormat;
+  const supportsRequestOverrides =
+    !configOnly && !isOfficial && !usesAutomaticCopilotFormat;
   const routes = needsModelMapping ? proxyRoutes : directRoutes;
   const setRoutes = needsModelMapping ? setProxyRoutes : setDirectRoutes;
 
@@ -806,7 +861,8 @@ export function ClaudeDesktopProviderForm({
       delete meta.claudeDesktopModelRoutes;
       delete meta.apiFormat;
       delete meta.claudeReasoningEffort;
-      delete meta.endpointAutoSelect;
+      if (!configOnly) delete meta.endpointAutoSelect;
+      if (configOnly) delete meta.custom_endpoints;
       delete meta.isFullUrl;
       await onSubmit({
         ...values,
@@ -905,7 +961,7 @@ export function ClaudeDesktopProviderForm({
       );
       return;
     }
-    if (!usesManagedOAuth && !apiKey.trim()) {
+    if (!usesManagedOAuth && !apiKey.trim() && !keepStoredKey) {
       toast.error(
         t("providerForm.fetchModelsNeedApiKey", {
           defaultValue: "请先填写 API Key",
@@ -1085,21 +1141,23 @@ export function ClaudeDesktopProviderForm({
 
   const renderActionButtons = (onAdd: () => void, addLabel: string) => (
     <div className="flex gap-1">
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={handleFetchModels}
-        disabled={isFetchingModels}
-        className="h-7 gap-1"
-      >
-        {isFetchingModels ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : (
-          <Download className="h-3.5 w-3.5" />
-        )}
-        {t("providerForm.fetchModels", { defaultValue: "获取模型" })}
-      </Button>
+      {!configOnly && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={handleFetchModels}
+          disabled={isFetchingModels}
+          className="h-7 gap-1"
+        >
+          {isFetchingModels ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Download className="h-3.5 w-3.5" />
+          )}
+          {t("providerForm.fetchModels", { defaultValue: "获取模型" })}
+        </Button>
+      )}
       <Button
         type="button"
         variant="outline"
@@ -1185,7 +1243,18 @@ export function ClaudeDesktopProviderForm({
                 onChange={setApiKey}
                 category={apiKeyLinkCategory}
                 required
-                shouldShowLink={shouldShowApiKeyLink}
+                placeholder={
+                  keepStoredKey
+                    ? {
+                        official: "",
+                        thirdParty: t("apiKeyInput.keepCurrentPlaceholder", {
+                          defaultValue:
+                            "Leave blank to keep the current API key.",
+                        }),
+                      }
+                    : undefined
+                }
+                shouldShowLink={!configOnly && shouldShowApiKeyLink}
                 websiteUrl={apiKeyLinkWebsiteUrl}
                 isPartner={apiKeyLinkIsPartner}
                 partnerPromotionKey={apiKeyLinkPromotionKey}
@@ -1221,60 +1290,62 @@ export function ClaudeDesktopProviderForm({
             )}
 
             <div className="space-y-4 border-l border-border pl-3">
-              <div className="flex items-stretch justify-between gap-4">
-                <div className="min-w-0 flex-1 space-y-1 pr-3">
-                  <Label>
-                    {t("claudeDesktop.modelConfigTitle", {
-                      defaultValue: "模型配置",
-                    })}
-                  </Label>
-                  <p className="text-xs leading-relaxed text-fg-2">
-                    {t("claudeDesktop.modelModeHint", {
-                      defaultValue:
-                        "如果你的供应商提供原生 Claude 系列模型，可以使用直连；如果是 DeepSeek、Kimi 等第三方模型，请使用模型映射。",
-                    })}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2 border-l border-border pl-4">
-                  <Label
-                    htmlFor="claude-desktop-model-mode"
-                    className="text-sm font-normal text-fg-2"
-                  >
-                    {t("claudeDesktop.modelModeLabel", {
-                      defaultValue: "接入方式",
-                    })}
-                  </Label>
-                  <Select
-                    value={effectiveMode}
-                    onValueChange={(value) =>
-                      handleModelMappingChange(value === "proxy")
-                    }
-                    disabled={usesManagedOAuth}
-                  >
-                    <SelectTrigger
-                      id="claude-desktop-model-mode"
-                      className="w-[156px]"
-                      aria-label={t("claudeDesktop.modelModeLabel", {
+              {!configOnly && (
+                <div className="flex items-stretch justify-between gap-4">
+                  <div className="min-w-0 flex-1 space-y-1 pr-3">
+                    <Label>
+                      {t("claudeDesktop.modelConfigTitle", {
+                        defaultValue: "模型配置",
+                      })}
+                    </Label>
+                    <p className="text-xs leading-relaxed text-fg-2">
+                      {t("claudeDesktop.modelModeHint", {
+                        defaultValue:
+                          "如果你的供应商提供原生 Claude 系列模型，可以使用直连；如果是 DeepSeek、Kimi 等第三方模型，请使用模型映射。",
+                      })}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2 border-l border-border pl-4">
+                    <Label
+                      htmlFor="claude-desktop-model-mode"
+                      className="text-sm font-normal text-fg-2"
+                    >
+                      {t("claudeDesktop.modelModeLabel", {
                         defaultValue: "接入方式",
                       })}
+                    </Label>
+                    <Select
+                      value={effectiveMode}
+                      onValueChange={(value) =>
+                        handleModelMappingChange(value === "proxy")
+                      }
+                      disabled={usesManagedOAuth}
                     >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="direct">
-                        {t("claudeDesktop.modelModeDirect", {
-                          defaultValue: "直连",
+                      <SelectTrigger
+                        id="claude-desktop-model-mode"
+                        className="w-[156px]"
+                        aria-label={t("claudeDesktop.modelModeLabel", {
+                          defaultValue: "接入方式",
                         })}
-                      </SelectItem>
-                      <SelectItem value="proxy">
-                        {t("claudeDesktop.modelModeProxy", {
-                          defaultValue: "模型映射",
-                        })}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="direct">
+                          {t("claudeDesktop.modelModeDirect", {
+                            defaultValue: "直连",
+                          })}
+                        </SelectItem>
+                        <SelectItem value="proxy">
+                          {t("claudeDesktop.modelModeProxy", {
+                            defaultValue: "模型映射",
+                          })}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
-              </div>
+              )}
 
               {needsModelMapping && (
                 <div className="space-y-4 border-t border-border pt-4">

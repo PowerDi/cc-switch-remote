@@ -274,7 +274,7 @@ function ReasoningEffortsField({
 }
 
 interface OpenCodeFormFieldsProps {
-  appId?: "opencode" | "mcode";
+  appId?: "opencode" | "mcode" | "dsh";
   providerId?: string;
   modelFetchTarget?: ManagementTarget;
   allowBuiltinDefaults?: boolean;
@@ -343,6 +343,8 @@ export function OpenCodeFormFields({
 }: OpenCodeFormFieldsProps) {
   const { t } = useTranslation();
 
+  const allowModelFetch =
+    appId !== "dsh" || modelFetchTarget?.type !== "remote";
   const requestHeaders = normalizeRequestHeaders(headers);
   const { fetchedModels, setFetchedModels, isFetchingModels, run } =
     useProviderModelRequest({
@@ -355,6 +357,7 @@ export function OpenCodeFormFields({
     });
 
   const handleFetchModels = () => {
+    if (!allowModelFetch) return;
     const hasCredentials =
       !!apiKey ||
       Object.keys(requestHeaders).length > 0 ||
@@ -428,7 +431,7 @@ export function OpenCodeFormFields({
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
     presets: presetModelSources,
-    prefetch: fetchedModels.length > 0,
+    prefetch: allowModelFetch && fetchedModels.length > 0,
   });
   const fillModelMetadataFor = (id: string, silent?: boolean) =>
     fillModelMetadata(
@@ -875,14 +878,16 @@ export function OpenCodeFormFields({
             {t("opencode.models", { defaultValue: "Models" })}
           </FormLabel>
           <div className="flex gap-1">
-            <FetchedModelPicker
-              models={fetchedModels}
-              configuredModelIds={Object.keys(models)}
-              onApply={handleApplyFetchedModels}
-              onFetch={handleFetchModels}
-              isFetching={isFetchingModels}
-              metadataSource={{ baseUrl, presets: presetModelSources }}
-            />
+            {allowModelFetch && (
+              <FetchedModelPicker
+                models={fetchedModels}
+                configuredModelIds={Object.keys(models)}
+                onApply={handleApplyFetchedModels}
+                onFetch={handleFetchModels}
+                isFetching={isFetchingModels}
+                metadataSource={{ baseUrl, presets: presetModelSources }}
+              />
+            )}
             <Button
               type="button"
               variant="outline"
@@ -943,7 +948,7 @@ export function OpenCodeFormFields({
                         defaultValue: "Model ID",
                       })}
                     />
-                    {fetchedModels.length > 0 && (
+                    {allowModelFetch && fetchedModels.length > 0 && (
                       <ModelDropdown
                         models={fetchedModels}
                         onSelect={(id) => {

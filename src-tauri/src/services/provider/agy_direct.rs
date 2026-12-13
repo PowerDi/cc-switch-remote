@@ -66,12 +66,32 @@ pub(crate) fn bound_account_id(provider: &Provider) -> Option<String> {
 pub(crate) fn save_from_editor(
     state: &AppState,
     accounts: &AgyAccountManager,
+    provider: Provider,
+    editor: Option<EditorSave>,
+) -> Result<bool, AppError> {
+    save_config(state, Some(accounts), provider, editor)
+}
+
+/// A headless editor has no login manager. Reject account cards before any write.
+pub(crate) fn save_config(
+    state: &AppState,
+    accounts: Option<&AgyAccountManager>,
     mut provider: Provider,
     editor: Option<EditorSave>,
 ) -> Result<bool, AppError> {
     let app = AppType::Agy;
     let edits = match editor {
         Some(editor) => {
+            if accounts.is_none() {
+                if let Some(live) = provider.settings_config.get(agy_editor::LIVE_CONFIG_KEY) {
+                    let base = &editor.base[agy_editor::LIVE_CONFIG_KEY];
+                    if live.get("plugins") != base.get("plugins") {
+                        return Err(AppError::InvalidInput(
+                            "Plugin changes are unavailable in the remote provider editor".into(),
+                        ));
+                    }
+                }
+            }
             let plan =
                 agy_editor::plan_save(&provider.settings_config, &editor.base, editor.on_conflict)?;
             provider.settings_config = plan.row_settings;
@@ -92,7 +112,14 @@ pub(crate) fn save_from_editor(
     // 写文件前先校验，不合法的行连库都不进。
     projection(&provider)?;
     let previous = state.db.get_provider_by_id(&provider.id, &app)?;
-    let binding_changed = binding != previous.as_ref().and_then(bound_account_id);
+    if accounts.is_none() && (is_official(&provider) || previous.as_ref().is_some_and(is_official))
+    {
+        return Err(AppError::InvalidInput(
+            "Only custom Antigravity providers can be edited remotely".into(),
+        ));
+    }
+    let changed_login =
+        accounts.filter(|_| binding != previous.as_ref().and_then(bound_account_id));
     let current =
         crate::mode::current::provider_for(&state.db, &app, crate::mode::current::Purpose::Direct)?;
     let is_current = current.as_deref() == Some(provider.id.as_str());
@@ -104,7 +131,7 @@ pub(crate) fn save_from_editor(
     if crate::mode::current::is_proxy(&app) {
         state.db.save_provider(&app, &provider)?;
         let written = (|| {
-            if binding_changed && is_current {
+            if let Some(accounts) = changed_login.filter(|_| is_current) {
                 crate::runtime::block_on(switch_to_bound_account(accounts, &provider))?;
             }
             write_edits(&state.db, &edits)?;
@@ -135,7 +162,7 @@ pub(crate) fn save_from_editor(
 
     state.db.save_provider(&app, &provider)?;
     let written = (|| {
-        if binding_changed {
+        if let Some(accounts) = changed_login {
             crate::runtime::block_on(switch_to_bound_account(accounts, &provider))?;
         }
         if is_current {

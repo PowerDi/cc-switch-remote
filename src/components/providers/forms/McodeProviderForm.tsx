@@ -96,10 +96,11 @@ export function McodeProviderForm({
   onManageAuthAccounts,
 }: ProviderFormProps) {
   const { t } = useTranslation();
+  const isRemote = target?.type === "remote";
   const presets = appId === "dsh" ? dshProviderPresets : mcodeProviderPresets;
   const presetEntries = [
     // DeepSeek 账号和 Kimi 一样放在「账号登录」组：选中后去授权中心登录，不新建供应商
-    ...(appId === "dsh"
+    ...(!isRemote && appId === "dsh"
       ? [{ id: DSH_ACCOUNT_PRESET_ID, preset: dshAccountPreset }]
       : []),
     ...presets.map((preset, index) => ({
@@ -117,7 +118,7 @@ export function McodeProviderForm({
       models: {},
     },
   );
-  const isNative = appId === "mcode";
+  const isNative = !isRemote && appId === "mcode";
   const renderText = (next: McodeConfig, key: string) =>
     isNative
       ? yamlNodeToText(MCODE_SECTION, placeholderKey(key), next)
@@ -131,7 +132,8 @@ export function McodeProviderForm({
   >(null);
   const [presetId, setPresetId] = useState("custom");
   const step = usePresetStep();
-  const isAccountLogin = !initialData && presetId === DSH_ACCOUNT_PRESET_ID;
+  const isAccountLogin =
+    !isRemote && !initialData && presetId === DSH_ACCOUNT_PRESET_ID;
   const showAccountLogin = isAccountLogin && (!step || step.step === "form");
   useEffect(() => {
     onAccountLoginChange?.(showAccountLogin);
@@ -151,7 +153,7 @@ export function McodeProviderForm({
   // references embed it, so it is fixed once the provider exists.
   const isEdit = Boolean(initialData);
   const [providerKey, setProviderKey] = useState(providerId ?? "");
-  const { data: existing } = useProvidersQuery("mcode", { target });
+  const { data: existing } = useProvidersQuery(appId, { target });
   const keyTaken =
     !isEdit &&
     Object.prototype.hasOwnProperty.call(
@@ -172,7 +174,7 @@ export function McodeProviderForm({
   });
   const name = form.watch("name");
   const keepRemoteApiKey =
-    target?.type === "remote" &&
+    isRemote &&
     isEdit &&
     isRedactedSecretValue(
       (
@@ -190,9 +192,14 @@ export function McodeProviderForm({
       (config.options?.apiKey?.trim() || keepRemoteApiKey) &&
       Object.keys(config.models ?? {}).length,
   );
+  const unsupported =
+    isRemote &&
+    (category === "official" ||
+      (appId === "dsh" && providerId === "deepseek-official") ||
+      initialData?.meta?.authBinding?.source === "managed_account");
   useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
+    onSubmitReadyChange?.(!unsupported && ready);
+  }, [unsupported, ready, onSubmitReadyChange]);
   const update = (next: McodeConfig, key = providerKey) => {
     setConfig(next);
     setJsonText(renderText(next, key));
@@ -238,6 +245,7 @@ export function McodeProviderForm({
       category={category}
     />
   );
+  if (unsupported) return <p role="status">{t("remote.localOnly")}</p>;
   if (isAccountLogin) {
     return (
       <Form {...form}>
@@ -356,7 +364,8 @@ export function McodeProviderForm({
             }
           />
           <OpenCodeFormFields
-            appId="mcode"
+            appId={appId === "dsh" ? "dsh" : "mcode"}
+            modelDialect={appId === "dsh" ? "dsh" : "opencode"}
             providerId={providerId}
             modelFetchTarget={target}
             apiFormats={API_FORMATS}

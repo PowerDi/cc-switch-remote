@@ -4625,6 +4625,7 @@
     "plugins": "Plugins"
   },
   "appsPage": {
+    "providerConfigOnly": "Provider settings only",
     "showInSidebar": "Show {{name}} in the sidebar",
     "lastChecked": "Last checked {{time}}",
     "neverChecked": "Not checked for updates yet",

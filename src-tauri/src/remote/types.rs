@@ -109,6 +109,7 @@ pub enum RemoteCapability {
     OpencodeDefaultModel,
     UsageFirstDate,
     ProviderEditor,
+    ProviderConfigV4,
     AppMode,
     UniversalProviders,
     RoutingConfig,

@@ -2366,10 +2366,85 @@ pub fn set_hermes_memory_enabled(
     crate::hermes_config::set_memory_enabled(kind, enabled).map_err(|e| e.to_string())
 }
 
+fn config_only(app: &AppType) -> bool {
+    matches!(
+        app,
+        AppType::Kimi
+            | AppType::Agy
+            | AppType::ClaudeDesktop
+            | AppType::Copilot
+            | AppType::WorkBuddy
+            | AppType::Codebuddy
+            | AppType::ZCode
+            | AppType::Qoder
+            | AppType::Dsh
+    )
+}
+
+fn custom_config(app: &AppType, row: &Provider) -> bool {
+    use crate::services::provider::{agy_direct, copilot_direct};
+    if row.has_official_category()
+        || crate::provider_kind::ProviderKind::declared(row).is_some()
+        || row
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.auth_binding.as_ref())
+            .is_some_and(|binding| {
+                matches!(
+                    binding.source,
+                    crate::provider::AuthBindingSource::ManagedAccount
+                )
+            })
+    {
+        return false;
+    }
+    match app {
+        AppType::Kimi => !crate::kimi_config::is_official_provider(&row.settings_config),
+        AppType::Agy => {
+            !agy_direct::is_official(row)
+                && row
+                    .settings_config
+                    .pointer("/env/GEMINI_API_KEY")
+                    .and_then(Value::as_str)
+                    .is_some_and(|key| !key.trim().is_empty())
+        }
+        AppType::Copilot => !copilot_direct::is_official(row),
+        AppType::ClaudeDesktop => {
+            !crate::claude_desktop_config::is_official_provider(row)
+                && !crate::claude_desktop_config::needs_routing(row)
+        }
+        AppType::ZCode => !crate::zcode_config::is_zcode_managed_provider_id(&row.id),
+        AppType::Dsh => row.id != "deepseek-official",
+        _ => true,
+    }
+}
+
+fn check_config_edit(
+    app: &AppType,
+    existing: Option<&Provider>,
+    row: &Provider,
+) -> Result<(), String> {
+    if !config_only(app) {
+        return Ok(());
+    }
+    if !custom_config(app, row) || existing.is_some_and(|old| !custom_config(app, old)) {
+        return Err("Only custom provider configurations are supported remotely".into());
+    }
+    if crate::services::provider_secrets::has_unresolved_provider_secret(app, row) {
+        return Err("Cannot restore a redacted provider credential".into());
+    }
+    Ok(())
+}
+
 pub fn list_providers(app: AppType) -> Result<serde_json::Value, String> {
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     let state = build_remote_app_state(db);
-    let providers = ProviderService::list(&state, app.clone()).map_err(|e| e.to_string())?;
+    let mut providers =
+        ProviderService::list_with_accounts(&state, app.clone(), !config_only(&app))
+            .map_err(|e| e.to_string())?;
+    if config_only(&app) {
+        providers.retain(|_, row| custom_config(&app, row));
+    }
     let mut value = serde_json::to_value(providers).map_err(|e| e.to_string())?;
     redact_provider_map_secret_values(&mut value, Some(&app));
     Ok(value)
@@ -2378,7 +2453,21 @@ pub fn list_providers(app: AppType) -> Result<serde_json::Value, String> {
 pub fn current_provider(app: AppType) -> Result<String, String> {
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     let state = build_remote_app_state(db);
-    ProviderService::current(&state, app).map_err(|e| e.to_string())
+    if app == AppType::Qoder {
+        return crate::services::provider::qoder::current(false).map_err(|e| e.to_string());
+    }
+    let id = ProviderService::current(&state, app.clone()).map_err(|e| e.to_string())?;
+    if config_only(&app)
+        && !id.is_empty()
+        && state
+            .db
+            .get_provider_by_id(&id, &app)
+            .map_err(|e| e.to_string())?
+            .is_none_or(|row| !custom_config(&app, &row))
+    {
+        return Ok(String::new());
+    }
+    Ok(id)
 }
 
 pub fn provider_state(app: AppType) -> Result<ProviderStatePayload, String> {
@@ -2403,6 +2492,20 @@ pub fn add_provider(app: AppType, provider_json: &str, add_to_live: bool) -> Res
     restore_provider_toml(&app, None, &mut provider.settings_config)?;
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     let state = build_remote_app_state(db);
+    if config_only(&app) {
+        let existing = state
+            .db
+            .get_provider_by_id(&provider.id, &app)
+            .map_err(|e| e.to_string())?;
+        check_config_edit(&app, existing.as_ref(), &provider)?;
+        if existing.is_some() {
+            return Err("Provider already exists".into());
+        }
+    }
+    if app == AppType::Agy && add_to_live {
+        return crate::services::provider::agy_direct::save_config(&state, None, provider, None)
+            .map_err(|e| e.to_string());
+    }
     ProviderService::add(&state, app, provider, add_to_live).map_err(|e| e.to_string())
 }
 
@@ -2426,6 +2529,14 @@ pub fn update_provider(
     )?;
     if let Some(row) = existing_provider.as_ref() {
         restore_redacted_secret_values(row, &mut provider).map_err(|e| e.to_string())?;
+    }
+    if config_only(&app) && existing_provider.is_none() {
+        return Err("Provider no longer exists".into());
+    }
+    check_config_edit(&app, existing_provider.as_ref(), &provider)?;
+    if app == AppType::Agy && original_id.is_none_or(|id| id == provider.id) {
+        return crate::services::provider::agy_direct::save_config(&state, None, provider, None)
+            .map_err(|e| e.to_string());
     }
     ProviderService::update(&state, app, original_id, provider).map_err(|e| e.to_string())
 }
@@ -2461,6 +2572,9 @@ pub fn editor_view(
             .get_provider_by_id(id, &app)
             .map_err(|e| e.to_string())?
         {
+            if config_only(&app) && !custom_config(&app, &row) {
+                return Err("Only custom provider configurations are supported remotely".into());
+            }
             restore_provider_toml(&app, Some(&row.settings_config), &mut settings_config)?;
             restore_redacted_secret_values_for(&row.settings_config, &mut settings_config)
                 .map_err(|e| e.to_string())?;
@@ -2553,6 +2667,19 @@ pub fn add_provider_from_editor(
         .get_provider_by_id(&provider.id, &app)
         .map_err(|e| e.to_string())?;
     restore_editor_save_secrets(&state, &app, existing.as_ref(), &mut provider, &mut editor)?;
+    check_config_edit(&app, existing.as_ref(), &provider)?;
+    if config_only(&app) && existing.is_some() {
+        return Err("Provider already exists".into());
+    }
+    if app == AppType::Agy && add_to_live {
+        return crate::services::provider::agy_direct::save_config(
+            &state,
+            None,
+            provider,
+            Some(editor),
+        )
+        .map_err(|e| e.to_string());
+    }
     ProviderService::add_from_editor(&state, app, provider, add_to_live, Some(editor))
         .map_err(|e| e.to_string())
 }
@@ -2576,6 +2703,19 @@ pub fn update_provider_from_editor(
         .get_provider_by_id(provider_id, &app)
         .map_err(|e| e.to_string())?;
     restore_editor_save_secrets(&state, &app, existing.as_ref(), &mut provider, &mut editor)?;
+    if config_only(&app) && existing.is_none() {
+        return Err("Provider no longer exists".into());
+    }
+    check_config_edit(&app, existing.as_ref(), &provider)?;
+    if app == AppType::Agy && original_id.is_none_or(|id| id == provider.id) {
+        return crate::services::provider::agy_direct::save_config(
+            &state,
+            None,
+            provider,
+            Some(editor),
+        )
+        .map_err(|e| e.to_string());
+    }
     ProviderService::update_from_editor(&state, app, original_id, provider, Some(editor))
         .map_err(|e| e.to_string())
 }
