@@ -90,5 +90,6 @@ SemVer 的 `-remote.N` 是 prerelease 语法，但 fork GitHub release 使用 `p
 
 - 上游正式版 v4.0.52 的提交为 74136b06f997d59f3f5847bb4529596e30b52ba9。本次选用 4.0.52-remote.1，安装版本高于 remote-v4.0.21-r2 的 4.0.21-remote.2。4.1.0 等旧编号继续使用一次手动重装方案。
 - 与 remote-v4.0.21-r2 比较，产品名、com.ccswitch.remote 标识、深链、更新公钥与 PowerDi/cc-switch-remote 更新地址一致。WiX 数字版本从 4.0.21 升至 4.0.52，沿用同一 per-user 模板和升级标识。Windows 最小窗口高度调整为 560。Linux 使用 cc-switch-remote 包名与 Remote 桌面项，发布流程核验 deb/rpm 版本和 AppImage 签名。工作流、Helper 仓库、安装脚本及 README 未变化。
+- 候选构建 49147776620 中 CLI 2.12.4 在打包 RPM 时拒绝版本号中的连字符。将打包 CLI 固定为上一正式版的 2.10.1，保留现行版本规则和 RPM、deb 原生版本核验。
 - 检查了旧版 r2 的关于页、数据库恢复页与手动发布页。恢复命令只要求 AppHandle，数据库不可用时跳过依赖 AppState 的代理读取。新版安装后调用重启流程。发布流水线以同一标签构建三个平台，上传前验证 latest.json 和签名。
 - 数据库版本 23 升至 31，回退必须恢复旧备份。开发版默认目录 .cc-switch-remote-dev、路径设置 app_paths.dev.json，正式版目录 .cc-switch-remote、路径设置 app_paths.json。本次核查覆盖源码、配置和隔离测试，未操作已安装客户端或真实服务器。实际安装验证仍为 not-performed。
