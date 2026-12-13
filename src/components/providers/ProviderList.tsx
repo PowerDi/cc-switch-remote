@@ -1,3 +1,13 @@
+import { useZcodeLiveProviderIds } from "@/hooks/useZcode";
+import { useQoderOfficialCards } from "@/lib/query/qoder";
+import { useCodebuddyOfficialCards } from "@/lib/query/codebuddy";
+import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
+import { useWorkBuddyOfficial } from "@/components/providers/useWorkBuddyOfficial";
+import {
+  DshAccountCard,
+  accountName as dshAccountName,
+  useDshAccountStatus,
+} from "@/components/providers/DshAccount";
 import { CSS } from "@dnd-kit/utilities";
 import { DndContext, closestCenter, type Modifier } from "@dnd-kit/core";
 import {
@@ -59,10 +69,9 @@ import { extractProviderBaseUrl } from "@/utils/providerConfigUtils";
 import { usePiCurrentState } from "@/lib/query/pi";
 import { isPiFamilyApp } from "@/config/appConfig";
 import { useTargetCapability } from "@/hooks/useTargetCapability";
-import { isHermesReadOnlyProvider } from "@/config/hermesProviderPresets";
+import { isHermesReadOnlyProvider } from "@/config/hermesProviderMeta";
 import {
   buildAdditiveSections,
-  buildLaunchSections,
   buildSwitchSections,
   type CardPresentation,
   type ProviderSection,
@@ -194,7 +203,35 @@ export function ProviderList({
   // 累加式应用要等 live 里有哪些供应商读回来（成功或失败）才知道卡片该进哪个分区；
   // 在那之前按加载中画骨架，不然卡片先全落进「可添加」，读回来再整体搬到「已添加」。
   // 一张卡都没有时不用等，直接出空状态
+  // WorkBuddy 官方登录卡：有这种卡时才去读账号和运行状态
+  const hasWorkBuddyOfficial =
+    isLocalTarget &&
+    appId === "workbuddy" &&
+    Object.values(providers).some((provider) => isWorkBuddyOfficial(provider));
+  const { state: workbuddyOfficial, switchTo: switchWorkBuddyAccount } =
+    useWorkBuddyOfficial(hasWorkBuddyOfficial, target);
+  // CodeBuddy 官方登录卡：绑定的账号是不是 CodeBuddy 现在登着的号（决定「已添加 / 可添加」）、卡片上的「添加」
+  const hasCodebuddyOfficial =
+    isLocalTarget &&
+    appId === "codebuddy" &&
+    Object.values(providers).some(
+      (provider) => provider.category === "official",
+    );
+  const { state: codebuddyAccounts, switchAccount: switchCodebuddyAccount } =
+    useCodebuddyOfficialCards(hasCodebuddyOfficial);
+  // Qoder 官方账号卡：绑定的号是不是 Qoder 现在登着的号（决定「已添加 / 可添加」）、卡片上的「添加」
+  const hasQoderOfficial =
+    isLocalTarget &&
+    appId === "qoder" &&
+    Object.values(providers).some(
+      (provider) => provider.category === "official",
+    );
+  const { state: qoderAccounts, switchAccount: switchQoderAccount } =
+    useQoderOfficialCards(hasQoderOfficial, target);
+  const { data: zcodeLiveIds, isPending: isZcodeLiveIdsPending } =
+    useZcodeLiveProviderIds(isLocalTarget && appId === "zcode");
   const isLiveMembershipPending =
+    (appId === "zcode" && isZcodeLiveIdsPending) ||
     (appId === "opencode" && isOpencodeLiveIdsPending) ||
     (appId === "openclaw" && isOpenclawLiveIdsPending) ||
     (appId === "hermes" && isHermesLiveIdsPending) ||
@@ -204,7 +241,12 @@ export function ProviderList({
     (provider: Provider): boolean => {
       switch (appId) {
         case "kimi":
+        case "qoder":
+        case "dsh":
         case "mcode":
+        case "codebuddy":
+        case "copilot":
+        case "workbuddy":
           return provider.meta?.liveConfigManaged === true;
         case "opencode":
           return opencodeLiveIds?.includes(provider.id) ?? false;
@@ -212,6 +254,8 @@ export function ProviderList({
           return openclawLiveIds?.includes(provider.id) ?? false;
         case "hermes":
           return hermesLiveIds?.includes(provider.id) ?? false;
+        case "zcode":
+          return zcodeLiveIds?.includes(provider.id) ?? false;
         case "pi":
         case "omp":
           return isPiStateReady
@@ -224,10 +268,10 @@ export function ProviderList({
     },
     [
       appId,
-      isLocalTarget,
       opencodeLiveIds,
       openclawLiveIds,
       hermesLiveIds,
+      zcodeLiveIds,
       isPiStateReady,
       piCurrentState,
     ],
@@ -347,6 +391,25 @@ export function ProviderList({
   );
 
   // 关掉面板就不再过滤：搜索词留着，下次打开还在，但列表不会悄悄少几家
+  const searchKeyword = isSearchOpen ? searchTerm.trim().toLowerCase() : "";
+
+  // DSH 登录了 DeepSeek 账号时，「已添加」最前面画一张官方账号卡（不是供应商行，见 DshAccountCard）
+  const { data: dshAccount } = useDshAccountStatus(
+    isLocalTarget && appId === "dsh",
+    target,
+  );
+  const dshAccountCard =
+    appId === "dsh" && dshAccount?.signedIn ? dshAccount : null;
+  const showDshAccountCard = Boolean(
+    dshAccountCard &&
+      (!searchKeyword ||
+        ["deepseek", dshAccountName(dshAccountCard, "")]
+          .join("\n")
+          .toLowerCase()
+          .includes(searchKeyword)),
+  );
+
+  // 关掉面板就不再过滤：搜索词留着，下次打开还在，但列表不会悄悄少几家
   const filteredProviders = useMemo(() => {
     const keyword = isSearchOpen ? searchTerm.trim().toLowerCase() : "";
     if (!keyword) return sortedProviders;
@@ -369,11 +432,33 @@ export function ProviderList({
       });
     }
     if (appId === "agy") {
-      return buildLaunchSections({
+      // Antigravity 只有直连：经 config.json 的 Enterprise Gateway 块切换，没有路由和聚合
+      const none = () => undefined;
+      return buildSwitchSections({
         app: appId,
         t,
         providers: filteredProviders,
-        openTerminal: (provider) => onOpenTerminal?.(provider),
+        active: "direct",
+        view: "direct",
+        directId: currentProviderId || null,
+        routeId: null,
+        failoverOn: false,
+        queue: [],
+        stackMembers: new Map(),
+        routingReason: () => "",
+        serviceRunning: false,
+        actions: {
+          switchDirect: onSwitch,
+          needsRouteDialog: onSwitch,
+          exitAndUse: onSwitch,
+          routeTo: none,
+          queueAdd: none,
+          queueRemove: none,
+          queueMove: none,
+          stackAdd: none,
+          stackRemove: none,
+          stackSetDefault: none,
+        },
       });
     }
     const defaultPrimary =
@@ -416,6 +501,13 @@ export function ProviderList({
         isHermesReadOnlyProvider(provider.settingsConfig),
       piStateUnavailable: isPiFamilyApp(appId) && !isPiStateReady,
       kimiCurrentId: currentProviderId,
+      workbuddyOfficial,
+      codebuddyAccounts,
+      copilotDefaultId: appId === "copilot" ? currentProviderId : null,
+      qoderCurrentId: appId === "qoder" ? currentProviderId : null,
+      qoderAccounts,
+      extraAdded: showDshAccountCard ? 1 : 0,
+
       actions: {
         add: onSwitch,
         remove: (provider) =>
@@ -426,6 +518,13 @@ export function ProviderList({
           provider.category === "omo-slim"
             ? onDisableOmoSlim?.()
             : onDisableOmo?.(),
+        switchAccount: (provider) =>
+          appId === "codebuddy"
+            ? switchCodebuddyAccount(provider)
+            : appId === "qoder"
+              ? switchQoderAccount(provider)
+              : void switchWorkBuddyAccount(provider),
+        openTerminal: (provider) => onOpenTerminal?.(provider),
         setDefault: (provider, modelId) => {
           if (appId === "opencode" && !opencodeDefaultSupported) return;
           onSetAsDefault?.(provider, modelId);
@@ -434,6 +533,13 @@ export function ProviderList({
     });
   }, [
     switchMode,
+    workbuddyOfficial,
+    codebuddyAccounts,
+    qoderAccounts,
+    showDshAccountCard,
+    switchWorkBuddyAccount,
+    switchCodebuddyAccount,
+    switchQoderAccount,
     appId,
     t,
     sortedProviders,
@@ -488,7 +594,7 @@ export function ProviderList({
     );
   }
 
-  if (sortedProviders.length === 0) {
+  if (sortedProviders.length === 0 && !dshAccountCard) {
     return (
       <div className="space-y-4">
         {piStateErrorNotice}
@@ -613,7 +719,7 @@ export function ProviderList({
   const liftLeadTitle =
     !hostedSearch &&
     Boolean(leadSection?.title) &&
-    filteredProviders.length > 0;
+    (filteredProviders.length > 0 || showDshAccountCard);
   const showListHeader =
     !hostedSearch && (Boolean(leadSection?.title) || isSearchOpen);
 
@@ -636,7 +742,7 @@ export function ProviderList({
         </div>
       )}
 
-      {filteredProviders.length === 0 ? (
+      {filteredProviders.length === 0 && !showDshAccountCard ? (
         <div className="rounded-panel border border-dashed border-border px-6 py-8 text-center text-body text-fg-2">
           {t("provider.noSearchResults", {
             defaultValue: "No providers match your search.",
@@ -654,7 +760,12 @@ export function ProviderList({
               {section.title && !(index === 0 && liftLeadTitle) && (
                 <div className="pt-1">{renderSectionTitle(section)}</div>
               )}
-              {section.items.length === 0 && section.emptyText ? (
+              {section.key === "added" &&
+                showDshAccountCard &&
+                dshAccountCard && <DshAccountCard status={dshAccountCard} />}
+              {section.items.length === 0 &&
+              section.emptyText &&
+              !(section.key === "added" && showDshAccountCard) ? (
                 <div className="rounded-panel border border-dashed border-border px-4 py-3 text-caption text-fg-3">
                   {section.emptyText}
                 </div>

@@ -14,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { AutoFailoverConfigPanel } from "@/components/proxy/AutoFailoverConfigPanel";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+import { CodexPauseOfficialLoginSection } from "./CodexPauseOfficialLogin";
 
 interface RouteSettingsSheetProps {
   target?: ManagementTarget;
@@ -23,7 +24,10 @@ interface RouteSettingsSheetProps {
   onOpenSettings: () => void;
 }
 
-/** 路由页签上的「路由设置 ›」：当前应用的超时、重试、熔断；更多在设置 → 本地路由。 */
+/**
+ * 路由页签上的「路由设置 ›」：当前应用的超时、重试、熔断（Codex 另有「暂停使用官方登录」）；
+ * 更多在设置 → 本地路由。
+ */
 export function RouteSettingsSheet({
   target,
   app,
@@ -40,6 +44,9 @@ export function RouteSettingsSheet({
           <SheetDescription>{APP_DISPLAY_NAME[app]}</SheetDescription>
         </SheetHeader>
         <SheetBody>
+          {app === "codex" && target?.type !== "remote" && (
+            <CodexPauseOfficialLoginSection />
+          )}
           <AutoFailoverConfigPanel appType={app} target={target} />
         </SheetBody>
         <SheetFooter className="justify-start">

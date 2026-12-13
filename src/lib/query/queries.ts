@@ -151,10 +151,15 @@ export const useProvidersQuery = (
   });
 };
 
-export const useSettingsQuery = (): UseQueryResult<Settings> => {
+export const useSettingsQuery = (
+  target: ManagementTarget = { type: "local" },
+): UseQueryResult<Settings> => {
   return useQuery({
-    queryKey: ["settings"],
-    queryFn: async () => settingsApi.get(),
+    queryKey:
+      target.type === "local"
+        ? ["settings"]
+        : ["settings", "remote:" + target.profile.id],
+    queryFn: async () => settingsApi.get(target),
   });
 };
 
@@ -243,3 +248,5 @@ export const useSessionsQuery = (
 // 会话消息查询在 ./sessions（阅读页数据层）实现，带管理目标参数；这里转发给旧调用方
 // （会活的会话钩子、会话管理页复制等）。
 export { useSessionMessagesQuery } from "./sessions";
+
+export const CLAUDE_DESKTOP_STATUS_QUERY_KEY = ["claudeDesktopStatus"] as const;

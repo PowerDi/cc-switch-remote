@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@/components/theme-provider";
 import { RemoteSettingsPage } from "@/components/settings/RemoteSettingsPage";
 import type { RemoteHostProfile } from "@/lib/api";
+import type { SettingsSaveResult } from "@/lib/api/settings";
 import type { Settings } from "@/types";
 
 const checkHealthMock = vi.fn();
@@ -152,6 +153,12 @@ const settings: Settings = {
   silentStartup: false,
   enableLocalProxy: false,
   visibleApps: {
+    dsh: false,
+    copilot: false,
+    workbuddy: false,
+    codebuddy: false,
+    qoder: false,
+    zcode: false,
     claude: true,
     "claude-desktop": true,
     codex: true,
@@ -230,7 +237,7 @@ describe("RemoteSettingsPage", () => {
       ],
     });
     getSettingsMock.mockResolvedValue(settings);
-    saveSettingsMock.mockResolvedValue(true);
+    saveSettingsMock.mockResolvedValue({ saved: true });
     getInstalledSkillsMock.mockResolvedValue([]);
   });
 
@@ -335,7 +342,7 @@ describe("RemoteSettingsPage", () => {
 
   it("keeps remote homepage routing display settings in the routing tab", async () => {
     const user = userEvent.setup();
-    const saveDeferred = createDeferred<boolean>();
+    const saveDeferred = createDeferred<SettingsSaveResult>();
     saveSettingsMock.mockReturnValue(saveDeferred.promise);
 
     renderSettingsPage(
@@ -421,7 +428,7 @@ describe("RemoteSettingsPage", () => {
     });
 
     await act(async () => {
-      saveDeferred.resolve(true);
+      saveDeferred.resolve({ saved: true });
       await saveDeferred.promise;
     });
   });

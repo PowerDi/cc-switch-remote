@@ -36,11 +36,7 @@ export type {
   RestoreRiskKind,
   RestoreSourceKind,
 } from "./remote";
-export type {
-  CopilotDeviceCodeResponse,
-  CopilotAuthStatus,
-  GitHubAccount,
-} from "./copilot";
+export type { GitHubAccount } from "./copilot";
 export type {
   AuthCenterTarget,
   ManagedAuthProvider,

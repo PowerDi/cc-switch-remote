@@ -1,3 +1,4 @@
+import { qoderApi } from "@/lib/api/qoder";
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
@@ -491,6 +492,32 @@ export function useProviderActions(
     async (provider: Provider, modelId?: string) => {
       if (activeApp === "opencode") {
         await setOpenCodeDefaultModel(provider, modelId);
+        return;
+      }
+      if (activeApp === "qoder") {
+        if (target.type !== "local") return;
+        // 自定义卡把 model.name 指到它的模型（没选就用它自己的默认模型），官方卡改成 auto
+        try {
+          await qoderApi.setDefaultModel(provider.id, modelId);
+          toast.success(
+            t("notifications.openclawDefaultModelSet", {
+              defaultValue: "已设为默认模型",
+            }),
+            { closeButton: true },
+          );
+        } catch (error) {
+          toast.error(
+            extractErrorMessage(error) ||
+              t("notifications.openclawDefaultModelSetFailed", {
+                defaultValue: "设置默认模型失败",
+              }),
+          );
+        } finally {
+          await queryClient.invalidateQueries({
+            queryKey: ["providers", "qoder"],
+          });
+          await providersApi.updateTrayMenu().catch(() => {});
+        }
         return;
       }
       const config = provider.settingsConfig as OpenClawProviderConfig;

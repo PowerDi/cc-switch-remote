@@ -4,10 +4,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi, beforeEach, afterAll } from "vitest";
 import type { Provider } from "@/types";
 import { useDragSort } from "@/hooks/useDragSort";
-import type { ManagementTarget } from "@/lib/api";
+import i18n from "i18next";
 
 const updateSortOrderMock = vi.fn();
-const updateTrayMenuMock = vi.fn();
 const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
 const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -22,7 +21,6 @@ vi.mock("sonner", () => ({
 vi.mock("@/lib/api", () => ({
   providersApi: {
     updateSortOrder: (...args: unknown[]) => updateSortOrderMock(...args),
-    updateTrayMenu: (...args: unknown[]) => updateTrayMenuMock(...args),
   },
 }));
 
@@ -63,26 +61,9 @@ const mockProviders: Record<string, Provider> = {
   },
 };
 
-const remoteTarget: ManagementTarget = {
-  type: "remote",
-  profile: {
-    id: "remote-1",
-    name: "Remote 1",
-    host: "192.168.1.20",
-    port: 22,
-    username: "root",
-    authMethod: { type: "password" },
-    helperPath: "~/.local/bin/cc-switch-remote-helper",
-    createdAt: 1,
-    updatedAt: 1,
-  },
-  secret: { password: "secret" },
-};
-
 describe("useDragSort", () => {
   beforeEach(() => {
     updateSortOrderMock.mockReset();
-    updateTrayMenuMock.mockReset();
     toastSuccessMock.mockReset();
     toastErrorMock.mockReset();
     consoleErrorSpy.mockClear();
@@ -91,6 +72,37 @@ describe("useDragSort", () => {
   afterAll(() => {
     consoleErrorSpy.mockRestore();
   });
+
+  it.each([
+    ["ko", ["가나다", "나무", "Alpha"]],
+    ["ko-KR", ["가나다", "나무", "Alpha"]],
+    ["kok-IN", ["Alpha", "가나다", "나무"]],
+  ])(
+    "uses the appropriate provider-name collation for %s",
+    async (language, expected) => {
+      const previousLanguage = i18n.language;
+      await i18n.changeLanguage(language);
+      try {
+        const { wrapper } = createWrapper();
+        const providers = Object.fromEntries(
+          ["Alpha", "나무", "가나다"].map((name) => [
+            name,
+            { id: name, name, settingsConfig: {} },
+          ]),
+        );
+        const { result, unmount } = renderHook(
+          () => useDragSort(providers, "claude"),
+          { wrapper },
+        );
+        expect(result.current.sortedProviders.map((item) => item.name)).toEqual(
+          expected,
+        );
+        unmount();
+      } finally {
+        await i18n.changeLanguage(previousLanguage);
+      }
+    },
+  );
 
   it("should sort providers by sortIndex, createdAt, and name", () => {
     const { wrapper } = createWrapper();
@@ -130,10 +142,9 @@ describe("useDragSort", () => {
         { id: "c", sortIndex: 2 },
       ],
       "claude",
-      { type: "local" },
     );
     expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: ["providers", "claude", "local"],
+      queryKey: ["providers", "claude"],
     });
     expect(toastSuccessMock).toHaveBeenCalledTimes(1);
     expect(toastErrorMock).not.toHaveBeenCalled();
@@ -174,40 +185,5 @@ describe("useDragSort", () => {
     });
 
     expect(updateSortOrderMock).not.toHaveBeenCalled();
-  });
-
-  it("should persist sort order for remote targets", async () => {
-    updateSortOrderMock.mockResolvedValue(true);
-    const { wrapper, queryClient } = createWrapper();
-    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
-
-    const { result } = renderHook(
-      () => useDragSort(mockProviders, "claude", remoteTarget),
-      {
-        wrapper,
-      },
-    );
-
-    await act(async () => {
-      await result.current.handleDragEnd({
-        active: { id: "b" },
-        over: { id: "a" },
-      } as any);
-    });
-
-    expect(updateSortOrderMock).toHaveBeenCalledWith(
-      [
-        { id: "a", sortIndex: 0 },
-        { id: "b", sortIndex: 1 },
-        { id: "c", sortIndex: 2 },
-      ],
-      "claude",
-      remoteTarget,
-    );
-    expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: ["providers", "claude", "remote:remote-1"],
-    });
-    expect(toastSuccessMock).toHaveBeenCalledTimes(1);
-    expect(toastErrorMock).not.toHaveBeenCalled();
   });
 });

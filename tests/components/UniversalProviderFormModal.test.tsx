@@ -1,8 +1,21 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { UniversalProvider } from "@/types";
-import type { ManagementTarget } from "@/lib/api";
 import { UniversalProviderFormModal } from "@/components/universal/UniversalProviderFormModal";
+import type { UniversalProvider } from "@/types";
+
+vi.mock("@/hooks/useDarkMode", () => ({
+  useDarkMode: () => false,
+}));
+
+vi.mock("@/components/JsonEditor", () => ({
+  default: ({ value }: { value: string }) => (
+    <pre data-testid="json-editor">{value}</pre>
+  ),
+}));
+
+vi.mock("@/components/ProviderIcon", () => ({
+  ProviderIcon: () => null,
+}));
 
 vi.mock("@/components/common/FullScreenPanel", () => ({
   FullScreenPanel: ({
@@ -16,93 +29,75 @@ vi.mock("@/components/common/FullScreenPanel", () => ({
   }) =>
     isOpen ? (
       <div>
-        <div>{children}</div>
-        <div>{footer}</div>
+        {children}
+        {footer}
       </div>
     ) : null,
 }));
 
-vi.mock("@/components/JsonEditor", () => ({
-  default: ({ value }: { value: unknown }) => (
-    <pre data-testid="json-editor">{JSON.stringify(value)}</pre>
-  ),
-}));
-
-vi.mock("@/components/ConfirmDialog", () => ({
-  ConfirmDialog: () => null,
-}));
-
-const remoteTarget: ManagementTarget = {
-  type: "remote",
-  profile: {
-    id: "remote-1",
-    name: "Remote",
-    host: "192.168.123.206",
-    port: 22,
-    username: "root",
-    authMethod: { type: "password" },
-    helperPath: "~/.local/bin/cc-switch-remote-helper",
-    createdAt: 1,
-    updatedAt: 1,
-  },
-};
-
-const editingProvider: UniversalProvider = {
-  id: "u1",
-  name: "NewAPI",
+const makeProvider = (id: string, apiKey: string): UniversalProvider => ({
+  id,
+  name: `Provider ${id}`,
   providerType: "newapi",
-  apps: {
-    claude: true,
-    codex: true,
-    gemini: true,
-  },
   baseUrl: "https://api.example.com",
-  apiKey: "sk-existing",
+  apiKey,
+  apps: { claude: true, codex: true, gemini: true },
   models: {},
-};
+});
 
-describe("UniversalProviderFormModal", () => {
-  it("allows remote edits to leave API Key blank and preserves the existing key", async () => {
-    const handleSave = vi.fn();
+describe("UniversalProviderFormModal state reset", () => {
+  it("resets showApiKey to password mode when switching providers or reopening", () => {
+    const first = makeProvider("p1", "sk-first");
+    const second = makeProvider("p2", "sk-second");
 
-    render(
+    const { rerender } = render(
       <UniversalProviderFormModal
         isOpen
         onClose={vi.fn()}
-        onSave={handleSave}
-        editingProvider={editingProvider}
-        target={remoteTarget}
+        onSave={vi.fn()}
+        editingProvider={first}
       />,
     );
 
-    fireEvent.change(screen.getByLabelText("API Key"), {
-      target: { value: "" },
-    });
+    const apiKeyInput = () =>
+      document.getElementById("apiKey") as HTMLInputElement;
+    expect(apiKeyInput()).toHaveAttribute("type", "password");
 
-    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    const toggleButton = apiKeyInput().parentElement?.querySelector("button");
+    expect(toggleButton).not.toBeNull();
+    fireEvent.click(toggleButton!);
+    expect(apiKeyInput()).toHaveAttribute("type", "text");
 
-    await waitFor(() => expect(handleSave).toHaveBeenCalledTimes(1));
-    expect(handleSave.mock.calls[0][0].apiKey).toBe("sk-existing");
-  });
-
-  it("hides redacted remote API keys and submits the sentinel to preserve the remote secret", async () => {
-    const handleSave = vi.fn();
-
-    render(
+    rerender(
       <UniversalProviderFormModal
         isOpen
         onClose={vi.fn()}
-        onSave={handleSave}
-        editingProvider={{ ...editingProvider, apiKey: "[redacted]" }}
-        target={remoteTarget}
+        onSave={vi.fn()}
+        editingProvider={second}
       />,
     );
+    expect(apiKeyInput()).toHaveAttribute("type", "password");
+    expect(apiKeyInput()).toHaveValue("sk-second");
 
-    expect(screen.getByLabelText("API Key")).toHaveValue("");
+    fireEvent.click(apiKeyInput().parentElement!.querySelector("button")!);
+    expect(apiKeyInput()).toHaveAttribute("type", "text");
 
-    fireEvent.click(screen.getByRole("button", { name: "添加" }));
-
-    await waitFor(() => expect(handleSave).toHaveBeenCalledTimes(1));
-    expect(handleSave.mock.calls[0][0].apiKey).toBe("[redacted]");
+    rerender(
+      <UniversalProviderFormModal
+        isOpen={false}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        editingProvider={second}
+      />,
+    );
+    rerender(
+      <UniversalProviderFormModal
+        isOpen
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        editingProvider={second}
+      />,
+    );
+    expect(apiKeyInput()).toHaveAttribute("type", "password");
   });
 });

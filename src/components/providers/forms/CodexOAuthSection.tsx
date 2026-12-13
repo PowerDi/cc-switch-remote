@@ -1,3 +1,4 @@
+import { useAccountQuotaPlans } from "@/lib/query/accountPlans";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -377,6 +378,12 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
     </div>
   );
 
+  // 授权中心第二行的套餐（额度查到才有）
+  const plans = useAccountQuotaPlans(
+    "codex_oauth",
+    accounts.map((account) => account.id),
+  );
+
   if (mode === "select") {
     return (
       <div className={`space-y-4 ${className || ""}`}>
@@ -456,9 +463,15 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
               "id_token",
             ),
           ]
-        : date
-          ? [t("authCenter.signedInOn", { defaultValue: "{{date}}登录", date })]
-          : [],
+        : [
+            plans[account.id],
+            date
+              ? t("authCenter.signedInOn", {
+                  defaultValue: "{{date}}登录",
+                  date,
+                })
+              : null,
+          ].filter(Boolean),
       isDefault: defaultAccountId === account.id,
       needsReauth,
       users: accountUsers([account.id]),
@@ -583,5 +596,3 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
     </ManagedAccountsGroup>
   );
 };
-
-export default CodexOAuthSection;

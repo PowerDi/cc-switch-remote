@@ -18,6 +18,7 @@ import {
   setLiveProviderIds,
   setProviders,
   setRemoteProviderStateError,
+  setRemoteProviderFixtures,
   setRemoteProfiles,
   setRemoteSettings,
   setSessionFixtures,
@@ -274,6 +275,12 @@ vi.mock("@/components/settings/RemoteSettingsPage", () => ({
         onClick={() =>
           onSettingsSaved?.({
             visibleApps: {
+              dsh: false,
+              copilot: false,
+              workbuddy: false,
+              codebuddy: false,
+              qoder: false,
+              zcode: false,
               claude: false,
               "claude-desktop": false,
               codex: false,
@@ -407,13 +414,14 @@ const navButton = (name: string) =>
 
 const renderApp = (AppComponent: ComponentType) => {
   const client = new QueryClient();
-  return render(
+  const result = render(
     <QueryClientProvider client={client}>
       <Suspense fallback={<div data-testid="loading">loading</div>}>
         <AppComponent />
       </Suspense>
     </QueryClientProvider>,
   );
+  return { ...result, client };
 };
 
 describe("App integration with MSW", () => {
@@ -421,6 +429,11 @@ describe("App integration with MSW", () => {
     localStorage.clear();
     sessionStorage.clear();
     resetProviderState();
+    setSettings({
+      firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
+      newLayoutNoticeConfirmed: true,
+    });
     toastSuccessMock.mockReset();
     toastErrorMock.mockReset();
     updateMocks.hasUpdate = false;
@@ -581,12 +594,14 @@ describe("App integration with MSW", () => {
     );
 
     fireEvent.click(screen.getByText("usage"));
-    expect(screen.getByTestId("usage-modal")).toBeInTheDocument();
+    expect(await screen.findByTestId("usage-modal")).toBeInTheDocument();
     fireEvent.click(screen.getByText("save-script"));
     fireEvent.click(screen.getByText("close-usage"));
 
     fireEvent.click(screen.getByText("create"));
-    expect(screen.getByTestId("add-provider-dialog")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("add-provider-dialog"),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByText("confirm-add"));
     await waitFor(() =>
       expect(screen.getByTestId("provider-list").textContent).toMatch(
@@ -595,7 +610,9 @@ describe("App integration with MSW", () => {
     );
 
     fireEvent.click(screen.getByText("edit"));
-    expect(screen.getByTestId("edit-provider-dialog")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("edit-provider-dialog"),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByText("confirm-edit"));
     await waitFor(() =>
       expect(screen.getByTestId("provider-list").textContent).toMatch(
@@ -619,6 +636,33 @@ describe("App integration with MSW", () => {
     expect(toastErrorMock).not.toHaveBeenCalled();
     expect(toastSuccessMock).toHaveBeenCalled();
   }, 10_000);
+
+  it("opens the shared add-provider dialog from Qoder's standard header", async () => {
+    const { default: App } = await import("@/App");
+    renderApp(App);
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list")).toBeInTheDocument(),
+    );
+    fireEvent.click(sidebarApp("Qoder CLI"));
+    // Qoder 现在用通用的页头、新增对话框和供应商列表（这里都是替身）
+    await waitFor(() =>
+      expect(
+        document.querySelector("#content-area header")?.textContent,
+      ).toContain("Qoder CLI"),
+    );
+    const header = document.querySelector(
+      "#content-area header",
+    ) as HTMLElement;
+    fireEvent.click(
+      within(header).getByRole("button", {
+        name: /^(添加供应商|provider.addProvider|Add provider)$/,
+        hidden: true,
+      }),
+    );
+    expect(
+      await screen.findByTestId("add-provider-dialog"),
+    ).toBeInTheDocument();
+  }, 15_000);
 
   it("refreshes the route pointer when the proxy fails over to another provider", async () => {
     let routeProviderId = "claude-1";
@@ -652,6 +696,138 @@ describe("App integration with MSW", () => {
     });
 
     await waitFor(() => expect(modeRequests).toBeGreaterThan(before));
+  });
+
+  // 托盘切到绑号的 Grok 官方卡时，后端可能把原 CLI 登录收进授权中心再换号
+  it("refreshes the xAI account list and Grok CLI quota after a grokbuild switch", async () => {
+    const { default: App } = await import("@/App");
+    const { client } = renderApp(App);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list").textContent).toContain(
+        "claude-1",
+      ),
+    );
+
+    // 授权中心状态在界面上有观察者，失效后会立刻重查，所以看 invalidateQueries 的调用
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+
+    emitTauriEvent("provider-switched", {
+      appType: "grokbuild",
+      providerId: "grok-official",
+    });
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["managed-auth-status", "xai_oauth"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["subscription", "quota", "grokbuild"],
+      });
+    });
+  });
+
+  // 托盘切到 Antigravity 供应商时只等快速的登录状态，不能被 7–30s 的额度查询卡住后续事件处理
+  it("refreshes Antigravity auth status and fires quota invalidations without blocking on provider-switched", async () => {
+    server.use(
+      http.post("http://tauri.local/auth_get_status", async ({ request }) => {
+        const body = (await request.json()) as { authProvider?: string };
+        if (body.authProvider === "agy_oauth") {
+          return HttpResponse.json({
+            provider: "agy_oauth",
+            authenticated: true,
+            default_account_id: "b",
+            accounts: [],
+          });
+        }
+        return HttpResponse.json({
+          provider: body.authProvider ?? "",
+          authenticated: false,
+          default_account_id: null,
+          accounts: [],
+        });
+      }),
+    );
+
+    const { default: App } = await import("@/App");
+    const { client } = renderApp(App);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list").textContent).toContain(
+        "claude-1",
+      ),
+    );
+
+    client.setQueryData(["managed-auth-status", "agy_oauth"], {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+
+    const originalInvalidate = client.invalidateQueries.bind(client);
+    const invalidateSpy = vi
+      .spyOn(client, "invalidateQueries")
+      .mockImplementation((filters, options) => {
+        const key = filters?.queryKey;
+        if (
+          Array.isArray(key) &&
+          (key[0] === "subscription" || key[0] === "agy_oauth")
+        ) {
+          return new Promise<void>(() => {});
+        }
+        return originalInvalidate(filters, options);
+      });
+
+    emitTauriEvent("provider-switched", {
+      appType: "agy",
+      providerId: "agy-2",
+    });
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["managed-auth-status", "agy_oauth"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["subscription", "quota", "agy"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["agy_oauth", "last_quota"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["agy_oauth", "quota"],
+      });
+      // 必须已越过 await invalidateAgyLoginCaches 继续跑到后面的 codex_oauth 失效，证明未被挂起的额度查询阻塞
+      expect(invalidateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ predicate: expect.any(Function) }),
+      );
+    });
+  });
+
+  it("invalidates OpenCode membership and both OMO selections after a tray add", async () => {
+    const { default: App } = await import("@/App");
+    const { client } = renderApp(App);
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list").textContent).toContain(
+        "claude-1",
+      ),
+    );
+    const keys = [
+      ["opencodeLiveProviderIds"],
+      ["opencodeDefaultModel"],
+      ["omo", "current-provider-id"],
+      ["omo-slim", "current-provider-id"],
+    ];
+    for (const key of keys) client.setQueryData(key, "old-value");
+    emitTauriEvent("provider-switched", {
+      appType: "opencode",
+      providerId: "new-provider",
+    });
+    await waitFor(() => {
+      for (const key of keys) {
+        expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+      }
+    });
   });
 
   it("resets provider view scroll when switching apps", async () => {
@@ -704,7 +880,9 @@ describe("App integration with MSW", () => {
     // 面板只盖住内容区，侧栏还能点：切应用时编辑面板必须关掉，否则 Claude 的
     // 供应商会以 appId=codex 保存进 Codex
     fireEvent.click(screen.getByText("edit"));
-    expect(screen.getByTestId("edit-provider-dialog")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("edit-provider-dialog"),
+    ).toBeInTheDocument();
     fireEvent.click(sidebarApp("Codex"));
     await waitFor(() =>
       expect(screen.getByTestId("provider-list").textContent).toContain(
@@ -716,7 +894,7 @@ describe("App integration with MSW", () => {
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText("usage"));
-    expect(screen.getByTestId("usage-modal")).toBeInTheDocument();
+    expect(await screen.findByTestId("usage-modal")).toBeInTheDocument();
     fireEvent.click(sidebarApp("nav.usage"));
     await waitFor(() =>
       expect(screen.queryByTestId("usage-modal")).not.toBeInTheDocument(),
@@ -729,7 +907,9 @@ describe("App integration with MSW", () => {
       ),
     );
     fireEvent.click(screen.getByText("create"));
-    expect(screen.getByTestId("add-provider-dialog")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("add-provider-dialog"),
+    ).toBeInTheDocument();
     fireEvent.keyDown(window, { key: ",", metaKey: true });
     expect(await screen.findByTestId("settings-page")).toBeInTheDocument();
     expect(screen.queryByTestId("add-provider-dialog")).not.toBeInTheDocument();
@@ -765,7 +945,9 @@ describe("App integration with MSW", () => {
       "common.unsavedLeaveMessage",
     );
     fireEvent.click(screen.getByText("cancel-delete"));
-    expect(screen.getByTestId("edit-provider-dialog")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("edit-provider-dialog"),
+    ).toBeInTheDocument();
     expect(screen.getByTestId("provider-list").textContent).toContain(
       "codex-1",
     );
@@ -799,7 +981,7 @@ describe("App integration with MSW", () => {
     // 再点当前页：不离开，所以不问，也不能把未保存登记清掉
     fireEvent.click(sidebarApp("MCP"));
     expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument();
-    expect(screen.getByTestId("mcp-editor")).toBeInTheDocument();
+    expect(await screen.findByTestId("mcp-editor")).toBeInTheDocument();
 
     // 之后真的离开时照样要问
     fireEvent.click(sidebarApp("nav.usage"));
@@ -807,7 +989,7 @@ describe("App integration with MSW", () => {
       "common.unsavedLeaveMessage",
     );
     fireEvent.click(screen.getByText("cancel-delete"));
-    expect(screen.getByTestId("mcp-editor")).toBeInTheDocument();
+    expect(await screen.findByTestId("mcp-editor")).toBeInTheDocument();
   }, 10_000);
 
   it("shows toast when auto sync fails in background", async () => {
@@ -1314,22 +1496,33 @@ describe("App integration with MSW", () => {
         updatedAt: 1,
       },
     ]);
-    setProviders("openclaw", {
-      deepseek: {
-        id: "deepseek",
-        name: "DeepSeek",
-        settingsConfig: {
-          baseUrl: "https://api.deepseek.com",
-          apiKey: "test-key",
-          api: "openai-completions",
-          models: [{ id: "deepseek-chat" }, { id: "deepseek-reasoner" }],
+    setRemoteProviderFixtures(
+      "openclaw",
+      {
+        deepseek: {
+          id: "deepseek",
+          name: "DeepSeek",
+          settingsConfig: {
+            baseUrl: "https://api.deepseek.com",
+            apiKey: "test-key",
+            api: "openai-completions",
+            models: [{ id: "deepseek-chat" }, { id: "deepseek-reasoner" }],
+          },
+          category: "custom",
+          sortIndex: 0,
+          createdAt: Date.now(),
         },
-        category: "custom",
-        sortIndex: 0,
-        createdAt: Date.now(),
+      },
+      "deepseek",
+    );
+    setProviders("openclaw", {
+      "local-only": {
+        id: "local-only",
+        name: "Local OpenClaw",
+        settingsConfig: {},
       },
     });
-    setCurrentProviderId("openclaw", "deepseek");
+    setCurrentProviderId("openclaw", "local-only");
 
     const { default: App } = await import("@/App");
     renderApp(App);
@@ -1337,7 +1530,7 @@ describe("App integration with MSW", () => {
     fireEvent.click(sidebarApp("OpenClaw"));
     await waitFor(() =>
       expect(screen.getByTestId("provider-list").textContent).toContain(
-        "deepseek",
+        "local-only",
       ),
     );
 
@@ -1349,6 +1542,9 @@ describe("App integration with MSW", () => {
     );
     expect(screen.getByTestId("provider-target")).toHaveTextContent("remote");
 
+    expect(screen.getByTestId("provider-list")).not.toHaveTextContent(
+      "local-only",
+    );
     fireEvent.click(screen.getByText("set-default"));
 
     await waitFor(() => {
@@ -1543,24 +1739,28 @@ describe("App integration with MSW", () => {
       "Remote Synced",
     );
 
-    setProviders("claude", {
-      "claude-1": {
-        id: "claude-1",
-        name: "Claude Default",
-        settingsConfig: {},
-        category: "official",
-        sortIndex: 0,
-        createdAt: 1,
+    setRemoteProviderFixtures(
+      "claude",
+      {
+        "claude-1": {
+          id: "claude-1",
+          name: "Claude Default",
+          settingsConfig: {},
+          category: "official",
+          sortIndex: 0,
+          createdAt: 1,
+        },
+        "remote-synced": {
+          id: "remote-synced",
+          name: "Remote Synced",
+          settingsConfig: {},
+          category: "custom",
+          sortIndex: 1,
+          createdAt: 2,
+        },
       },
-      "remote-synced": {
-        id: "remote-synced",
-        name: "Remote Synced",
-        settingsConfig: {},
-        category: "custom",
-        sortIndex: 1,
-        createdAt: 2,
-      },
-    });
+      "claude-1",
+    );
 
     emitTauriEvent("remote-universal-provider-synced", {
       action: "sync",
@@ -1620,6 +1820,12 @@ describe("App integration with MSW", () => {
     setSettings({ firstRunNoticeConfirmed: true });
     setRemoteSettings({
       visibleApps: {
+        dsh: false,
+        copilot: false,
+        workbuddy: false,
+        codebuddy: false,
+        qoder: false,
+        zcode: false,
         claude: true,
         "claude-desktop": false,
         codex: true,
@@ -1673,6 +1879,12 @@ describe("App integration with MSW", () => {
     setSettings({ firstRunNoticeConfirmed: true });
     setRemoteSettings({
       visibleApps: {
+        dsh: false,
+        copilot: false,
+        workbuddy: false,
+        codebuddy: false,
+        qoder: false,
+        zcode: false,
         claude: true,
         "claude-desktop": false,
         codex: true,
@@ -1774,6 +1986,12 @@ describe("App integration with MSW", () => {
     setRemoteSettings({
       enableRemoteRoutingToggle: true,
       visibleApps: {
+        dsh: false,
+        copilot: false,
+        workbuddy: false,
+        codebuddy: false,
+        qoder: false,
+        zcode: false,
         claude: true,
         "claude-desktop": true,
         codex: true,

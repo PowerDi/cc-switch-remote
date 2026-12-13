@@ -8,13 +8,15 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import PromptPanel, {
   type PromptPanelProps,
 } from "@/components/prompts/PromptPanel";
 import { promptsApi, type AppId, type Prompt } from "@/lib/api";
-import type { ManagementTarget } from "@/lib/api/remote";
+import { server } from "../msw/server";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
   state: {
@@ -31,7 +33,6 @@ const mocks = vi.hoisted(() => ({
   importFromFile: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
-  hookTarget: null as unknown,
 }));
 
 vi.mock("react-i18next", () => ({
@@ -53,8 +54,7 @@ vi.mock("sonner", () => ({
 }));
 
 vi.mock("@/hooks/usePromptActions", () => ({
-  usePromptActions: (appId: AppId, target: unknown) => ({
-    __target: (mocks.hookTarget = target),
+  usePromptActions: (appId: AppId) => ({
     prompts: mocks.state.prompts,
     loading: mocks.state.loading,
     currentFileContent: mocks.state.currentFileContent,
@@ -151,9 +151,7 @@ function Harness(props: Partial<PromptPanelProps> & { client: QueryClient }) {
 }
 
 function renderPanel(props: Partial<PromptPanelProps> = {}) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const client = createTestQueryClient();
   const view = render(<Harness client={client} {...props} />);
   return {
     ...view,
@@ -195,22 +193,6 @@ function lastUndo(): (() => void) | undefined {
   const call = mocks.toastSuccess.mock.calls.at(-1);
   return call?.[1]?.action?.onClick;
 }
-
-const remoteTarget: ManagementTarget = {
-  type: "remote",
-  profile: {
-    id: "remote-1",
-    name: "Remote Host",
-    host: "192.168.1.20",
-    port: 22,
-    username: "root",
-    authMethod: { type: "password" },
-    helperPath: "~/.local/bin/cc-switch-remote-helper",
-    createdAt: 1,
-    updatedAt: 1,
-  },
-  secret: { password: "secret" },
-};
 
 describe("PromptPanel", () => {
   beforeEach(() => {
@@ -381,7 +363,6 @@ describe("PromptPanel", () => {
         "claude",
         "second-record",
         original,
-        { type: "local" },
       ),
     );
   });
@@ -417,7 +398,6 @@ describe("PromptPanel", () => {
       expect(promptsApi.enablePrompt).toHaveBeenCalledWith(
         "hermes",
         "record-index-47",
-        { type: "local" },
       ),
     );
   });
@@ -450,7 +430,6 @@ describe("PromptPanel", () => {
       expect(promptsApi.enablePrompt).toHaveBeenCalledWith(
         "claude",
         "record-index-47",
-        { type: "local" },
       ),
     );
   });
@@ -503,7 +482,6 @@ describe("PromptPanel", () => {
       expect(promptsApi.deletePrompt).toHaveBeenCalledWith(
         "grokbuild",
         "imported-1",
-        { type: "local" },
       ),
     );
   });
@@ -564,7 +542,6 @@ describe("PromptPanel", () => {
           content: "Prepare the release notes.",
           enabled: false,
         }),
-        { type: "local" },
       ),
     );
     expect(promptsApi.upsertPrompt).toHaveBeenCalledTimes(1);
@@ -864,28 +841,57 @@ describe("PromptPanel", () => {
     expect(onAppChange).toHaveBeenCalledWith("hermes");
   });
 
-  it("keeps prompt search and actions connected to the selected remote target", async () => {
-    renderPanel({ managementTarget: remoteTarget });
+  it.each(["agy", "workbuddy"] as const)(
+    "invokes open_prompt_folder with { app } for %s",
+    async (appId) => {
+      const payloads: unknown[] = [];
+      server.use(
+        http.post(
+          "http://tauri.local/open_prompt_folder",
+          async ({ request }) => {
+            payloads.push(await request.json());
+            return HttpResponse.json(true);
+          },
+        ),
+      );
+      renderPanel({ appId });
+      await waitForPanelReady();
+      const user = userEvent.setup();
+
+      await user.click(
+        screen.getByRole("button", { name: "prompts.moreActions" }),
+      );
+      await user.click(
+        await screen.findByRole("menuitem", { name: "prompts.openFolder" }),
+      );
+
+      await waitFor(() => expect(payloads).toEqual([{ app: appId }]));
+    },
+  );
+
+  it("shows an error toast when open_prompt_folder fails", async () => {
+    server.use(
+      http.post(
+        "http://tauri.local/open_prompt_folder",
+        () => new HttpResponse("permission denied", { status: 500 }),
+      ),
+    );
+    renderPanel({ appId: "agy" });
     await waitForPanelReady();
+    const user = userEvent.setup();
 
-    expect(
-      screen.getByRole("textbox", { name: "prompts.searchAriaLabel" }),
-    ).toBeInTheDocument();
-    // 面板内的读写必须落在选中的远端主机上
-    expect(mocks.hookTarget).toBe(remoteTarget);
-  });
+    await user.click(
+      screen.getByRole("button", { name: "prompts.moreActions" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "prompts.openFolder" }),
+    );
 
-  it("reloads when credentials change for the selected remote profile", async () => {
-    const nextTarget = {
-      ...remoteTarget,
-      secret: { password: "secret-b" },
-    } as ManagementTarget;
-    const view = renderPanel({ managementTarget: remoteTarget });
-    await waitFor(() => expect(mocks.reload).toHaveBeenCalled());
-
-    view.rerenderWith({ managementTarget: nextTarget });
-
-    await waitFor(() => expect(mocks.hookTarget).toBe(nextTarget));
-    expect(mocks.reload).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        "prompts.openFolderFailed",
+        { description: "permission denied" },
+      ),
+    );
   });
 });

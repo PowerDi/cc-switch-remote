@@ -1,8 +1,12 @@
 import {
+  useIsFetching,
+  type QueryClient,
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
   keepPreviousData,
+  skipToken,
 } from "@tanstack/react-query";
 import {
   skillsApi,
@@ -17,9 +21,13 @@ import {
   type SkillsShSearchResult,
 } from "@/lib/api/skills";
 import type { AppId } from "@/lib/api/types";
-import type { MutableRefObject } from "react";
+import { useCallback } from "react";
 import type { ManagementTarget } from "@/lib/api/remote";
-import { mergeImportedSkills } from "@/hooks/useSkills.helpers";
+import {
+  mergeImportedSkills,
+  replaceRepoDiscovery,
+  skillRepoConfigKey,
+} from "@/hooks/useSkills.helpers";
 import { readLocalCache, writeLocalCache } from "@/lib/localCache";
 import { runSequentialBulkAction } from "@/lib/utils/sequentialBulkAction";
 import {
@@ -27,10 +35,10 @@ import {
   useTargetQueryIdentityReset,
 } from "@/hooks/useTargetQueryIdentityReset";
 
-const LOCAL_TARGET: ManagementTarget = { type: "local" };
-
-const getTargetKey = (target: ManagementTarget) =>
-  target.type === "remote" ? `remote:${target.profile.id}` : "local";
+import {
+  getManagementTargetKey as getTargetKey,
+  LOCAL_MANAGEMENT_TARGET as LOCAL_TARGET,
+} from "@/lib/managementTarget";
 
 /**
  * 查询所有已安装的 Skills
@@ -84,79 +92,204 @@ export function useDeleteSkillBackup(target: ManagementTarget = LOCAL_TARGET) {
  * 使用 staleTime: Infinity 实现首次进入使用缓存，只有刷新时才重新获取。
  * 不跨 query key 保留占位数据，避免切换管理目标时短暂显示另一目标的 Skill。
  */
-// 发现要从 GitHub 下载每个仓库，很慢：上次的结果存在本地，打开时先显示，
-// 每次启动只在后台重新拉一次（之后同一次运行里不再自动拉，手动刷新照常）。
-// 本地缓存只对**本机**有效：远端每台机器目录不同，不能拿本机缓存冒充。
 const DISCOVER_CACHE_KEY = "skills.discoverable.v1";
-let discoverRevalidated = false;
+const DISCOVERABLE_QUERY_KEY = ["skills", "discoverable", "local"];
+const DEFAULT_REPO_HOST = "github.com";
+type CachedSkillDiscovery = SkillDiscoveryResult & { repoConfig?: string };
+// 导入本地 Skill 或增删仓库令牌后置位：下一次挂载发现列表时拉一次最新结果
+let discoverNeedsRefresh = false;
+// 下一次发现绕过后端按仓库的缓存（只有手动刷新会置位）
+let discoverForceNext = false;
+// 按仓库改过缓存或变更令牌就加一：被取消的旧请求晚到时不能再覆盖本地缓存
+let discoverGeneration = 0;
+// 凭据变更代次：防止令牌删改前发起的单仓发现把旧身份读到的私有结果写回缓存
+let discoverTokenEpoch = 0;
 
-const discoverableQuery = (
+function syncSentinelRepoBranches(queryClient: QueryClient, targetKey: string) {
+  const repos = queryClient.getQueryData<SkillRepo[]>([
+    "skills",
+    "repos",
+    targetKey,
+  ]);
+  if (
+    repos?.some((repo) => !repo.branch || repo.branch.toUpperCase() === "HEAD")
+  ) {
+    void queryClient.invalidateQueries({
+      queryKey: ["skills", "repos", targetKey],
+    });
+  }
+}
+
+function useDiscoverableQuery<T>(
   target: ManagementTarget,
-  targetRef: MutableRefObject<ManagementTarget>,
-) => {
+  select: (result: SkillDiscoveryResult) => T,
+) {
+  const queryClient = useQueryClient();
   const targetKey = getTargetKey(target);
-  const isLocal = target.type === "local";
-  return {
+  const targetRef = useLatestTarget(target);
+  useTargetQueryIdentityReset("skills", target, targetKey);
+  const local = target.type === "local";
+  return useQuery({
     queryKey: ["skills", "discoverable", targetKey],
-    queryFn: async () => {
-      const result = await skillsApi.discoverAvailable(targetRef.current);
-      if (isLocal) {
-        discoverRevalidated = true;
-        writeLocalCache(DISCOVER_CACHE_KEY, result);
+    queryFn: async ({ signal }) => {
+      if (!local) {
+        const result = await skillsApi.discoverAvailable(
+          false,
+          targetRef.current,
+        );
+        if (!signal.aborted) syncSentinelRepoBranches(queryClient, targetKey);
+        return result;
       }
+      const force = discoverForceNext;
+      discoverForceNext = false;
+      const generation = discoverGeneration;
+      const repoConfig = skillRepoConfigKey(await skillsApi.getRepos());
+      signal.throwIfAborted();
+      const cached = readLocalCache<CachedSkillDiscovery>(DISCOVER_CACHE_KEY);
+      if (
+        !force &&
+        !discoverNeedsRefresh &&
+        cached?.repoConfig === repoConfig
+      ) {
+        return cached;
+      }
+      const result = await skillsApi.discoverAvailable(force);
+      if (!signal.aborted && generation === discoverGeneration) {
+        discoverNeedsRefresh = false;
+        writeLocalCache(DISCOVER_CACHE_KEY, { ...result, repoConfig });
+      }
+      if (!signal.aborted) syncSentinelRepoBranches(queryClient, targetKey);
       return result;
     },
-    // Switching targets can reuse the same observer without a mount. Until
-    // this process has refreshed local discovery, persisted data stays stale
-    // so refetchOnMount is not the only trigger for that first local read.
-    staleTime: isLocal && !discoverRevalidated ? 0 : Infinity,
-    ...(isLocal
-      ? {
-          initialData: () =>
-            readLocalCache<SkillDiscoveryResult>(DISCOVER_CACHE_KEY),
-          // 本地缓存是旧数据：时间记成 0，配合 refetchOnMount 在后台刷新
-          initialDataUpdatedAt: 0,
-          refetchOnMount: () =>
-            discoverRevalidated ? false : ("always" as const),
-          placeholderData: (
-            previous: SkillDiscoveryResult | undefined,
-            previousQuery: { queryKey: readonly unknown[] } | undefined,
-          ) => (previousQuery?.queryKey[2] === "local" ? previous : undefined),
-        }
-      : {}),
-  };
+    // 切回本机时观察器可能没有重新挂载，也要校验仓库配置。
+    staleTime: local ? 0 : Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    initialData: () =>
+      local
+        ? readLocalCache<SkillDiscoveryResult>(DISCOVER_CACHE_KEY)
+        : undefined,
+    // 恢复数据库时查询可能尚未创建，invalidateQueries 无法作废 localStorage。
+    // 每次挂载都检查本地仓库表，仅配置变化（或显式失效）才执行远端发现。
+    select,
+  });
+}
+
+export function useDiscoverableSkills(target: ManagementTarget = LOCAL_TARGET) {
+  return useDiscoverableQuery(target, selectDiscoveredSkills);
+}
+
+/**
+ * 订阅发现查询的加载态，不挂载查询本身（避免停在「已安装」时触发首次拉仓库）。
+ */
+export function useIsFetchingDiscoverableSkills(
+  target: ManagementTarget = LOCAL_TARGET,
+) {
+  return (
+    useIsFetching({
+      queryKey: ["skills", "discoverable", getTargetKey(target)],
+      exact: true,
+    }) > 0
+  );
+}
+
+/**
+ * 手动刷新发现列表：绕过缓存 TTL，后端仍按 commit SHA 跳过未变化的归档。
+ */
+export function useRefreshDiscoverableSkills(
+  target: ManagementTarget = LOCAL_TARGET,
+) {
+  const targetKey = getTargetKey(target);
+  const queryClient = useQueryClient();
+  return useCallback(() => {
+    if (targetKey === "local") discoverForceNext = true;
+    return queryClient.refetchQueries({
+      queryKey: ["skills", "discoverable", targetKey],
+      exact: true,
+    });
+  }, [queryClient, targetKey]);
+}
+
+/**
+ * 手动刷新仓库列表缓存，不挂载 useSkillRepos 查询本身。
+ */
+export function useRefreshSkillRepos(target: ManagementTarget = LOCAL_TARGET) {
+  const targetKey = getTargetKey(target);
+  const queryClient = useQueryClient();
+  return useCallback(
+    () =>
+      queryClient.refetchQueries({
+        queryKey: ["skills", "repos", targetKey],
+        exact: true,
+      }),
+    [queryClient, targetKey],
+  );
+}
+
+/**
+ * 只改发现缓存里一个仓库的部分（next 不传就是删掉这个仓库）。
+ * 先取消进行中的整体发现：它读的是改动前的仓库表，晚到会把这次改动盖掉。
+ */
+async function patchRepoDiscovery(
+  queryClient: QueryClient,
+  repo: { owner: string; name: string },
+  next?: SkillDiscoveryResult,
+) {
+  await queryClient.cancelQueries({
+    queryKey: DISCOVERABLE_QUERY_KEY,
+    exact: true,
+  });
+  // 还没有任何发现结果（首次发现被上面取消了，或压根没开始）：没有底可以
+  // 打补丁，重新整体发现一次，此时读到的仓库表已包含这次改动
+  if (!queryClient.getQueryData(DISCOVERABLE_QUERY_KEY)) {
+    void queryClient.invalidateQueries({
+      queryKey: DISCOVERABLE_QUERY_KEY,
+      exact: true,
+    });
+    return;
+  }
+  discoverGeneration += 1;
+  const updated = queryClient.setQueryData<SkillDiscoveryResult>(
+    DISCOVERABLE_QUERY_KEY,
+    (old) => replaceRepoDiscovery(old, repo, next),
+  );
+  if (updated) writeLocalCache(DISCOVER_CACHE_KEY, updated);
+}
+
+// 同一仓库的增删改各记一个序号：单仓库发现要下载归档，期间如果又停用 /
+// 删除 / 改了分支或改了令牌，晚到的旧结果不能再写回缓存
+const repoMutationSeq = new Map<string, number>();
+const nextRepoMutation = (repo: { owner: string; name: string }) => {
+  const key = `${repo.owner}/${repo.name}`;
+  const seq = (repoMutationSeq.get(key) ?? 0) + 1;
+  repoMutationSeq.set(key, seq);
+  return { key, seq, tokenEpoch: discoverTokenEpoch };
 };
+const isLatestRepoMutation = (ctx?: {
+  key: string;
+  seq: number;
+  tokenEpoch: number;
+}) =>
+  !!ctx &&
+  repoMutationSeq.get(ctx.key) === ctx.seq &&
+  ctx.tokenEpoch === discoverTokenEpoch;
 
 const selectDiscoveredSkills = (result: SkillDiscoveryResult) => result.skills;
 const selectDiscoveryFailures = (result: SkillDiscoveryResult) =>
   result.failures;
 
-export function useDiscoverableSkills(target: ManagementTarget = LOCAL_TARGET) {
-  const targetKey = getTargetKey(target);
-  const targetRef = useLatestTarget(target);
-  useTargetQueryIdentityReset("skills", target, targetKey);
-  return useQuery({
-    ...discoverableQuery(target, targetRef),
-    select: selectDiscoveredSkills,
-  });
-}
-
-/** 发现时没读到的仓库（和 useDiscoverableSkills 共用一次请求） */
+/**
+ * 发现时没读到的仓库（和 useDiscoverableSkills 共用一次请求）
+ */
 export function useDiscoverableSkillsFailures(
   target: ManagementTarget = LOCAL_TARGET,
 ) {
-  const targetKey = getTargetKey(target);
-  const targetRef = useLatestTarget(target);
-  useTargetQueryIdentityReset("skills", target, targetKey);
-  return useQuery({
-    ...discoverableQuery(target, targetRef),
-    select: selectDiscoveryFailures,
-  });
+  return useDiscoverableQuery(target, selectDiscoveryFailures);
 }
 
 /**
  * 安装 Skill
- * 成功后直接更新缓存，不触发重新加载/刷新
+ * 成功后先合并缓存，并在结束后刷新权威列表
  */
 export function useInstallSkill(target: ManagementTarget = LOCAL_TARGET) {
   const queryClient = useQueryClient();
@@ -374,6 +507,10 @@ export function useImportSkillsFromApps(
     // 只等导入弹窗关心的两个列表：mutation 要等 onSettled 返回的 Promise
     // 才结束，「发现」重拉要从 GitHub 下载仓库，等它会让弹窗一直锁着（#7994）
     onSettled: () => {
+      if (target.type === "local") {
+        discoverNeedsRefresh = true;
+        discoverGeneration += 1;
+      }
       void queryClient.invalidateQueries({
         queryKey: ["skills", "repos", targetKey],
       });
@@ -406,48 +543,176 @@ export function useSkillRepos(target: ManagementTarget = LOCAL_TARGET) {
   return query;
 }
 
+// helper 只支持完整发现。仓库写入后刷新当前主机，不调用本机单仓发现。
+async function refreshRemoteRepos(client: QueryClient, targetKey: string) {
+  await client.cancelQueries({
+    queryKey: ["skills", "discoverable", targetKey],
+  });
+  await Promise.all(
+    ["repos", "discoverable"].map((key) =>
+      client.invalidateQueries({ queryKey: ["skills", key, targetKey] }),
+    ),
+  );
+}
+
 /**
  * 添加仓库
  */
 export function useAddSkillRepo(target: ManagementTarget = LOCAL_TARGET) {
-  const queryClient = useQueryClient();
   const targetKey = getTargetKey(target);
+  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (repo: SkillRepo) => skillsApi.addRepo(repo, target),
-    onSuccess: () => {
-      queryClient.invalidateQueries({
+    mutationFn: async (repo: SkillRepo) => {
+      await skillsApi.addRepo(repo, target);
+      if (target.type === "remote") {
+        await refreshRemoteRepos(queryClient, targetKey);
+        const state = queryClient.getQueryState<SkillDiscoveryResult>([
+          "skills",
+          "discoverable",
+          targetKey,
+        ]);
+        if (!state?.data || state.isInvalidated || state.status !== "success")
+          return null;
+        // 只报告本次添加的仓库，其他仓库的失败留在仓库列表。
+        return {
+          skills: state.data.skills.filter(
+            (skill) =>
+              skill.repoOwner === repo.owner && skill.repoName === repo.name,
+          ),
+          failures: state.data.failures.filter(
+            (f) => f.owner === repo.owner && f.name === repo.name,
+          ),
+        };
+      }
+      // 写库后马上刷新仓库列表：勾选框读的是它，不能等下面的归档下载完
+      void queryClient.invalidateQueries({
         queryKey: ["skills", "repos", targetKey],
       });
-      queryClient.invalidateQueries({
-        queryKey: ["skills", "discoverable", targetKey],
-      });
+      if (!repo.enabled) return { skills: [], failures: [] };
+      try {
+        const result = await skillsApi.discoverRepo(repo.owner, repo.name);
+        if (!repo.branch || repo.branch.toUpperCase() === "HEAD") {
+          void queryClient.invalidateQueries({
+            queryKey: ["skills", "repos", targetKey],
+          });
+        }
+        return result;
+      } catch (error) {
+        console.error("[useAddSkillRepo] discover repo failed", error);
+        return null;
+      }
+    },
+    onMutate: (repo) =>
+      target.type === "local" ? nextRepoMutation(repo) : undefined,
+    onSuccess: async (discovery, repo, ctx) => {
+      if (target.type === "remote" || !isLatestRepoMutation(ctx)) return;
+      if (discovery) {
+        await patchRepoDiscovery(queryClient, repo, discovery);
+      } else {
+        void queryClient.invalidateQueries({
+          queryKey: DISCOVERABLE_QUERY_KEY,
+        });
+      }
     },
   });
+}
+
+const REPO_TOKENS_QUERY_KEY = ["skills", "repoTokens", "local"];
+
+/**
+ * 设置了访问令牌的主机（#9666）
+ */
+export function useSkillRepoTokens(enabled = true) {
+  return useQuery({
+    enabled,
+    queryKey: enabled
+      ? REPO_TOKENS_QUERY_KEY
+      : ["skills", "repoTokens", "disabled"],
+    queryFn: enabled ? () => skillsApi.getRepoTokens() : skipToken,
+  });
+}
+
+/**
+ * 保存或删除一台主机的访问令牌。
+ *
+ * 成功后重新发现一次：后端只缓存读成功的仓库，之前因为没令牌读不到的会重新下载，
+ * 读成功过的仍走缓存，不会把所有仓库再下一遍。
+ */
+export function useSkillRepoTokenActions() {
+  const queryClient = useQueryClient();
+  const onSuccess = async (host: string) => {
+    discoverNeedsRefresh = true;
+    discoverGeneration += 1;
+    discoverTokenEpoch += 1;
+    await queryClient.cancelQueries({
+      queryKey: DISCOVERABLE_QUERY_KEY,
+      exact: true,
+    });
+    const dropHost = (result: SkillDiscoveryResult): SkillDiscoveryResult => ({
+      skills: result.skills.filter(
+        (skill) => (skill.repoHost || DEFAULT_REPO_HOST) !== host,
+      ),
+      failures: result.failures,
+    });
+    const scrubbed = queryClient.setQueryData<SkillDiscoveryResult>(
+      DISCOVERABLE_QUERY_KEY,
+      (old) => (old ? dropHost(old) : old),
+    );
+    if (scrubbed) {
+      writeLocalCache(DISCOVER_CACHE_KEY, scrubbed);
+    } else {
+      const stored = readLocalCache<SkillDiscoveryResult>(DISCOVER_CACHE_KEY);
+      if (stored) writeLocalCache(DISCOVER_CACHE_KEY, dropHost(stored));
+    }
+    void queryClient.invalidateQueries({ queryKey: REPO_TOKENS_QUERY_KEY });
+    void queryClient.invalidateQueries({
+      queryKey: DISCOVERABLE_QUERY_KEY,
+      exact: true,
+    });
+  };
+  const setToken = useMutation({
+    mutationFn: ({ host, token }: { host: string; token: string }) =>
+      skillsApi.setRepoToken(host, token),
+    onSuccess,
+  });
+  const deleteToken = useMutation({
+    mutationFn: (host: string) => skillsApi.deleteRepoToken(host),
+    onSuccess,
+  });
+  return {
+    setToken: (host: string, token: string) =>
+      setToken.mutateAsync({ host, token }),
+    deleteToken: (host: string) => deleteToken.mutateAsync(host),
+  };
 }
 
 /**
  * 删除仓库
  */
 export function useRemoveSkillRepo(target: ManagementTarget = LOCAL_TARGET) {
-  const queryClient = useQueryClient();
   const targetKey = getTargetKey(target);
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ owner, name }: { owner: string; name: string }) =>
       skillsApi.removeRepo(owner, name, target),
-    onSuccess: () => {
-      queryClient.invalidateQueries({
+    onMutate: (repo) =>
+      target.type === "local" ? nextRepoMutation(repo) : undefined,
+    onSuccess: async (_result, repo, ctx) => {
+      if (target.type === "remote") {
+        return refreshRemoteRepos(queryClient, targetKey);
+      }
+      void queryClient.invalidateQueries({
         queryKey: ["skills", "repos", targetKey],
       });
-      queryClient.invalidateQueries({
-        queryKey: ["skills", "discoverable", targetKey],
-      });
+      if (!isLatestRepoMutation(ctx)) return;
+      await patchRepoDiscovery(queryClient, repo);
     },
   });
 }
 
 /**
  * 从 ZIP 文件安装 Skills
- * 成功后直接更新缓存，不触发重新加载/刷新
+ * 成功后先合并缓存，并在结束后刷新权威列表
  */
 export function useInstallSkillsFromZip() {
   const queryClient = useQueryClient();
@@ -541,13 +806,24 @@ export function useSearchSkillsSh(
   query: string,
   limit: number,
   offset: number,
+  target: ManagementTarget = LOCAL_TARGET,
 ) {
+  const local = target.type === "local";
   return useQuery({
-    queryKey: ["skills", "skillssh", query, limit, offset],
-    queryFn: () => skillsApi.searchSkillsSh(query, limit, offset),
-    enabled: query.length >= 2,
+    queryKey: [
+      "skills",
+      "skillssh",
+      getTargetKey(target),
+      query,
+      limit,
+      offset,
+    ],
+    queryFn: local
+      ? () => skillsApi.searchSkillsSh(query, limit, offset)
+      : skipToken,
+    enabled: local && query.length >= 2,
     staleTime: 5 * 60 * 1000,
-    placeholderData: keepPreviousData,
+    placeholderData: local ? keepPreviousData : undefined,
   });
 }
 
@@ -569,9 +845,12 @@ export type {
 export function useResyncSkillsToApps() {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: ["skills", "resync"],
     mutationFn: () => skillsApi.resyncToApps(),
     onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
+      queryClient.invalidateQueries({
+        queryKey: ["skills", "installed", "local"],
+      }),
   });
 }
 
@@ -584,5 +863,30 @@ export function useCcSwitchSkillsDir(enabled = true) {
     queryFn: () => skillsApi.getCcSwitchSkillsDir(),
     enabled,
     staleTime: Infinity,
+  });
+}
+
+export function useIsResyncingSkills() {
+  return useIsMutating({ mutationKey: ["skills", "resync"] }) > 0;
+}
+
+export function useRefreshLocalSkillMetadata(enabled = true) {
+  const queryClient = useQueryClient();
+  return useQuery({
+    enabled,
+    queryKey: ["skills", "localMetadataRefresh", "local"],
+    queryFn: !enabled
+      ? skipToken
+      : async () => {
+          const refreshed = await skillsApi.refreshLocalMetadata();
+          if (refreshed > 0) {
+            await queryClient.invalidateQueries({
+              queryKey: ["skills", "installed", "local"],
+            });
+          }
+          return refreshed;
+        },
+    staleTime: Infinity,
+    retry: false,
   });
 }

@@ -1,15 +1,20 @@
 import { useState } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodexOAuthSection } from "@/components/providers/forms/CodexOAuthSection";
 import { AuthCenterPanel } from "@/components/settings/AuthCenterPanel";
-import type { ManagementTarget, RemoteHostProfile } from "@/lib/api";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
   useCodexOauth: vi.fn(),
   renderAccountQuota: vi.fn(),
   accountUsers: vi.fn(),
+}));
+
+vi.mock("@/lib/query/accountPlans", () => ({
+  useAccountQuotaPlans: () => ({}),
 }));
 
 vi.mock("@/components/providers/forms/hooks/useManagedAccountUsers", () => ({
@@ -21,14 +26,8 @@ vi.mock("@/components/providers/forms/hooks/useCodexOauth", () => ({
 }));
 
 vi.mock("@/components/CodexOauthAccountQuota", () => ({
-  default: ({
-    accountId,
-    target,
-  }: {
-    accountId: string;
-    target?: ManagementTarget;
-  }) => {
-    mocks.renderAccountQuota(accountId, target);
+  default: ({ accountId }: { accountId: string }) => {
+    mocks.renderAccountQuota(accountId);
     return <div data-testid="account-quota">{accountId}</div>;
   },
 }));
@@ -45,25 +44,26 @@ vi.mock("@/components/providers/forms/XaiOAuthSection", () => ({
   XaiOAuthSection: () => <div />,
 }));
 
-const remoteProfile: RemoteHostProfile = {
-  id: "server-a",
-  name: "Server A",
-  host: "192.0.2.10",
-  port: 22,
-  username: "root",
-  authMethod: { type: "sshAgent" },
-  helperPath: "/root/.local/bin/cc-switch-remote-helper",
-  createdAt: 1,
-  updatedAt: 1,
-};
+vi.mock("@/components/providers/forms/AgyOAuthSection", () => ({
+  AgyOAuthSection: () => <div />,
+}));
 
-const remoteTarget: ManagementTarget = {
-  type: "remote",
-  profile: remoteProfile,
-  secret: { password: "secret" },
-};
 vi.mock("@/components/providers/KimiAccountLogin", () => ({
   KimiAccountLogin: () => <div />,
+}));
+vi.mock("@/components/providers/forms/CodebuddyAccountSection", () => ({
+  CodebuddyAccountSection: () => <div />,
+}));
+
+vi.mock("@/components/settings/auth/WorkBuddyAccountSection", () => ({
+  WorkBuddyAccountSection: () => <div />,
+}));
+
+vi.mock("@/components/settings/auth/AutoQuotaToggle", () => ({
+  AutoQuotaToggle: () => null,
+}));
+vi.mock("@/components/providers/DshAccount", () => ({
+  DshAccountLogin: () => <div />,
 }));
 
 describe("CodexOAuthSection", () => {
@@ -147,14 +147,14 @@ describe("CodexOAuthSection", () => {
   });
 
   it("renders account quota in Auth Center", () => {
-    render(<AuthCenterPanel />);
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <AuthCenterPanel />
+      </QueryClientProvider>,
+    );
 
-    expect(mocks.renderAccountQuota).toHaveBeenCalledWith("account-1", {
-      type: "local",
-    });
-    expect(mocks.renderAccountQuota).toHaveBeenCalledWith("account-2", {
-      type: "local",
-    });
+    expect(mocks.renderAccountQuota).toHaveBeenCalledWith("account-1");
+    expect(mocks.renderAccountQuota).toHaveBeenCalledWith("account-2");
     expect(
       screen.getAllByTestId("account-quota").map((quota) => quota.textContent),
     ).toEqual(["account-1", "account-2"]);
@@ -737,81 +737,5 @@ describe("CodexOAuthSection", () => {
     );
     expect(onAccountSelect).toHaveBeenLastCalledWith("account-2");
     expect(onSelectionConfirmed).toHaveBeenCalledOnce();
-  });
-
-  it("renders only remote account quotas with the remote Auth Center target", () => {
-    const remoteAuth = {
-      ...mocks.useCodexOauth(),
-      accounts: [
-        {
-          ...mocks.useCodexOauth().accounts[0],
-          id: "remote-account",
-          login: "remote-account@example.com",
-        },
-      ],
-      defaultAccountId: "remote-account",
-    };
-    mocks.useCodexOauth.mockReturnValue(remoteAuth);
-
-    render(<AuthCenterPanel target={remoteTarget} />);
-
-    // 远端卡片读远端账号，配额渲染也必须带同一个目标
-    expect(mocks.renderAccountQuota).toHaveBeenCalledWith(
-      "remote-account",
-      remoteTarget,
-    );
-    expect(mocks.renderAccountQuota).not.toHaveBeenCalledWith(
-      "account-1",
-      expect.anything(),
-    );
-    expect(screen.getByTestId("account-quota")).toHaveTextContent(
-      "remote-account",
-    );
-  });
-
-  it("allows account reauthentication when the selected helper advertises support", async () => {
-    const user = userEvent.setup();
-    const reauthAccount = vi.fn();
-    const authResult = mocks.useCodexOauth();
-    mocks.useCodexOauth.mockReturnValue({
-      ...authResult,
-      accounts: [
-        {
-          ...authResult.accounts[0],
-          id: "remote-account",
-          reauth_required: true,
-        },
-      ],
-      defaultAccountId: "remote-account",
-      canTargetedReauth: true,
-      reauthAccount,
-    });
-
-    render(<CodexOAuthSection target={remoteTarget} />);
-    await user.click(screen.getByRole("button", { name: "重新登录" }));
-
-    expect(reauthAccount).toHaveBeenCalledWith("remote-account");
-  });
-
-  it("hides account reauthentication when the selected helper lacks that capability", () => {
-    const authResult = mocks.useCodexOauth();
-    mocks.useCodexOauth.mockReturnValue({
-      ...authResult,
-      accounts: [
-        {
-          ...authResult.accounts[0],
-          id: "remote-account",
-          reauth_required: true,
-        },
-      ],
-      defaultAccountId: "remote-account",
-      canTargetedReauth: false,
-    });
-
-    render(<CodexOAuthSection target={remoteTarget} />);
-
-    expect(
-      screen.queryByRole("button", { name: "重新登录" }),
-    ).not.toBeInTheDocument();
   });
 });

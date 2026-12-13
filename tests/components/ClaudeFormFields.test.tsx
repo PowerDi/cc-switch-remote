@@ -16,9 +16,7 @@ const copilotApiMock = vi.hoisted(() => ({
 }));
 
 const modelFetchApiMock = vi.hoisted(() => ({
-  canUseStoredRemoteProviderApiKey: vi.fn(),
   fetchCodexOauthModels: vi.fn(),
-  fetchModelsForConfig: vi.fn(),
   fetchModelsForProviderConfig: vi.fn(),
   showFetchModelsError: vi.fn(),
 }));
@@ -30,15 +28,9 @@ vi.mock("@/lib/api/copilot", () => ({
   copilotGetModelsForTarget: copilotApiMock.copilotGetModelsForTarget,
 }));
 
-vi.mock("@/lib/api/model-fetch", () => ({
-  canUseStoredRemoteProviderApiKey:
-    modelFetchApiMock.canUseStoredRemoteProviderApiKey,
-  fetchCodexOauthModels: modelFetchApiMock.fetchCodexOauthModels,
-  fetchModelsForConfig: modelFetchApiMock.fetchModelsForConfig,
-  fetchModelsForProviderConfig: modelFetchApiMock.fetchModelsForProviderConfig,
-  // 上游 v4.0.21 起表单会把请求头覆盖一并传给获取模型
-  modelFetchRequestHeaders: () => undefined,
-  showFetchModelsError: modelFetchApiMock.showFetchModelsError,
+vi.mock("@/lib/api/model-fetch", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api/model-fetch")>()),
+  ...modelFetchApiMock,
 }));
 
 vi.mock("@/components/providers/forms/CopilotAuthSection", () => ({
@@ -110,6 +102,8 @@ const renderCopilotForm = (overrides: Partial<ClaudeFormFieldsProps> = {}) => {
     speedTestEndpoints: [],
     apiFormat: "anthropic",
     onApiFormatChange: vi.fn(),
+    reasoningEffort: "auto",
+    onReasoningEffortChange: vi.fn(),
     apiKeyField: "ANTHROPIC_AUTH_TOKEN",
     onApiKeyFieldChange: vi.fn(),
     isFullUrl: false,
@@ -123,11 +117,12 @@ const renderCopilotForm = (overrides: Partial<ClaudeFormFieldsProps> = {}) => {
     ...overrides,
   };
 
-  return render(
+  const view = render(
     <FormShell>
       <ClaudeFormFields {...props} />
     </FormShell>,
   );
+  return { ...view, props };
 };
 
 const renderCodexOauthForm = (overrides: Partial<ClaudeFormFieldsProps> = {}) =>
@@ -145,14 +140,14 @@ describe("ClaudeFormFields", () => {
   beforeEach(() => {
     codexOAuthSectionMock.mockReset();
     copilotAuthSectionMock.mockReset();
-    copilotApiMock.copilotGetModelsForTarget.mockReset();
-    copilotApiMock.copilotGetModelsForTarget.mockResolvedValue([]);
-    modelFetchApiMock.fetchCodexOauthModels.mockResolvedValue([]);
-    modelFetchApiMock.fetchModelsForConfig.mockResolvedValue([]);
-    modelFetchApiMock.fetchModelsForProviderConfig.mockResolvedValue([]);
-    modelFetchApiMock.canUseStoredRemoteProviderApiKey.mockImplementation(
-      (target, providerId) => target?.type === "remote" && Boolean(providerId),
-    );
+    copilotApiMock.copilotGetModelsForTarget.mockReset().mockResolvedValue({
+      models: [],
+      autoRoutingSupported: false,
+    });
+    modelFetchApiMock.fetchCodexOauthModels.mockReset().mockResolvedValue([]);
+    modelFetchApiMock.fetchModelsForProviderConfig
+      .mockReset()
+      .mockResolvedValue([]);
     modelFetchApiMock.showFetchModelsError.mockReset();
   });
 
@@ -172,6 +167,31 @@ describe("ClaudeFormFields", () => {
       expect(screen.getByText(/copilot.automaticFormatHint/)).toBeVisible();
     },
   );
+
+  it.each(["classic", "stack"] as const)(
+    "%s 布局只在转成 OpenAI 格式时显示思考档位",
+    (variant) => {
+      const { unmount } = renderCopilotForm({
+        variant,
+        isCopilotPreset: false,
+        apiFormat: "openai_chat",
+      });
+      expect(screen.getByRole("combobox", { name: "思考档位" })).toBeVisible();
+      unmount();
+
+      renderCopilotForm({
+        variant,
+        isCopilotPreset: false,
+        apiFormat: "anthropic",
+      });
+      expect(screen.queryByRole("combobox", { name: "思考档位" })).toBeNull();
+    },
+  );
+
+  it("Copilot 卡不显示思考档位", () => {
+    renderCopilotForm({ apiFormat: "openai_chat" });
+    expect(screen.queryByRole("combobox", { name: "思考档位" })).toBeNull();
+  });
 
   it("点击获取模型列表后才请求当前 Copilot 账号的模型", async () => {
     renderCopilotForm();
@@ -320,13 +340,111 @@ describe("ClaudeFormFields", () => {
     );
 
     await waitFor(() => {
-      expect(modelFetchApiMock.fetchModelsForProviderConfig).toHaveBeenCalled();
+      expect(
+        modelFetchApiMock.fetchModelsForProviderConfig,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          app: "claude",
+          providerId: "remote-claude",
+          target: remoteTarget,
+          apiKey: "",
+          baseUrl: "https://api.example.com/anthropic",
+        }),
+      );
     });
     expect(modelFetchApiMock.showFetchModelsError).not.toHaveBeenCalledWith(
       null,
       expect.any(Function),
       expect.objectContaining({ hasApiKey: false }),
     );
+  });
+
+  it("Genesis 使用当前 Key 拉取可用对话模型", async () => {
+    Element.prototype.scrollIntoView ??= vi.fn();
+    const onModelChange = vi.fn();
+    modelFetchApiMock.fetchModelsForProviderConfig.mockResolvedValueOnce([
+      { id: "chat-model-a" },
+      { id: "chat-model-b" },
+    ]);
+    renderCopilotForm({
+      isCopilotPreset: false,
+      usesOAuth: false,
+      category: "aggregator",
+      shouldShowApiKey: true,
+      apiKey: "test-key",
+      baseUrl: "https://token.moi.matrixorigin.cn",
+      defaultSonnetModel: "",
+      defaultSonnetModelName: "",
+      onModelChange,
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "providerForm.advancedOptionsToggle",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerForm.fetchModels" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        modelFetchApiMock.fetchModelsForProviderConfig,
+      ).toHaveBeenCalledWith({
+        app: "claude",
+        target: undefined,
+        providerId: undefined,
+        baseUrl: "https://token.moi.matrixorigin.cn",
+        apiKey: "test-key",
+        isFullUrl: false,
+        modelsUrl: "https://token.moi.matrixorigin.cn/v1/models?type=chat",
+        customUserAgent: "",
+        apiFormat: undefined,
+        requestHeaders: undefined,
+      });
+    });
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Select model" })[0]);
+    fireEvent.click(screen.getByText("chat-model-b"));
+    expect(onModelChange).toHaveBeenCalledWith(
+      "ANTHROPIC_DEFAULT_SONNET_MODEL",
+      "chat-model-b",
+    );
+  });
+
+  it("Gemini Native 拉取模型时用 Google 的 API Key 头", async () => {
+    modelFetchApiMock.fetchModelsForProviderConfig.mockResolvedValueOnce([]);
+    renderCopilotForm({
+      isCopilotPreset: false,
+      usesOAuth: false,
+      category: "custom",
+      shouldShowApiKey: true,
+      apiKey: "AIza-test",
+      baseUrl: "https://generativelanguage.googleapis.com",
+      apiFormat: "gemini_native",
+    });
+
+    // 非 Anthropic 格式的高级选项默认展开，直接点获取模型
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerForm.fetchModels" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        modelFetchApiMock.fetchModelsForProviderConfig,
+      ).toHaveBeenCalledWith({
+        app: "claude",
+        target: undefined,
+        providerId: undefined,
+        baseUrl: "https://generativelanguage.googleapis.com",
+        apiKey: "AIza-test",
+        isFullUrl: false,
+        modelsUrl: undefined,
+        customUserAgent: "",
+        apiFormat: "google-generative-ai",
+        requestHeaders: undefined,
+      });
+    });
   });
 
   it("一键设置会同时写入 Subagent 模型", () => {
@@ -369,6 +487,40 @@ describe("ClaudeFormFields", () => {
     expect(onModelChange).toHaveBeenCalledWith(
       "ANTHROPIC_DEFAULT_HAIKU_MODEL",
       "glm-5.3-flash",
+    );
+  });
+
+  // #6308: the model display name is free-form text that CJK users type through
+  // an IME. #6333 fixed the equivalent Hermes / OpenClaw rows; this editor kept
+  // a raw controlled input, so a parent render mid-composition could replace the
+  // marked text the platform IME still owns.
+  it("keeps model display name composition local until the IME commits", () => {
+    const onModelChange = vi.fn();
+    const { props, rerender } = renderCopilotForm({ onModelChange });
+    const displayNameInput = screen.getByDisplayValue("Claude Sonnet");
+
+    fireEvent.compositionStart(displayNameInput);
+    fireEvent.change(displayNameInput, { target: { value: "深度求索 V4" } });
+
+    expect(displayNameInput).toHaveValue("深度求索 V4");
+    expect(onModelChange).not.toHaveBeenCalled();
+
+    rerender(
+      <FormShell>
+        <ClaudeFormFields {...props} />
+      </FormShell>,
+    );
+    expect(displayNameInput).toHaveValue("深度求索 V4");
+
+    fireEvent.compositionEnd(displayNameInput, {
+      data: "深度求索 V4",
+      target: { value: "深度求索 V4" },
+    });
+
+    expect(onModelChange).toHaveBeenCalledTimes(1);
+    expect(onModelChange).toHaveBeenCalledWith(
+      "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME",
+      "深度求索 V4",
     );
   });
 });

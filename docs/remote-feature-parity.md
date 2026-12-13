@@ -2,6 +2,21 @@
 
 This document tracks how remote management maps to the local CC Switch feature set. Remote features must stay target-aware: local state is not the source of truth for a remote host, and unsupported local-only features should be hidden, disabled, or documented instead of exposed as broken controls.
 
+## v4.0.52 integration scope
+
+The baseline is the published v4.0.52 tag at 74136b06f. The Remote package version is 4.0.52-remote.1. No post-tag commits were selected.
+
+| Workflow | Remote support | Behavior |
+| --- | --- | --- |
+| Established provider editing, prompts, MCP and installed skills | Parity for supported apps | Target-specific queries and helper commands read and write the selected server. OMP requires the advertised capability. |
+| Account subtitles and quotas, tool installation and updates | Remote-adapted | Connection changes reset cached data. Tool retries and installation reports are scoped to the target. Desktop uninstall, WSL shell overrides and local progress events stay local. |
+| Skill repository management | Remote-adapted | Both paths validate repository coordinates. Remote discovery refreshes the server list. Repository tokens, ZIP installation, skills.sh and desktop resync are local-only. |
+| Cloud sync | Remote-adapted | The host retains existing WebDAV and S3 encryption keys. The desktop cannot edit host keys or authorize an unencrypted replacement on the host. |
+| New app integrations | Local-only | DeepSeek Harness, Copilot CLI, WorkBuddy, CodeBuddy, ZCode and Qoder CLI stay out of remote app selection until their helper workflows are verified. |
+| Plugin management, MCP connectivity checks, session content indexing | Local-only | The desktop owns these operations. Remote session listing and deletion still use the helper. |
+
+Migration tests use disposable homes. The helper routing database bypasses per-connection caches so changes committed on another connection are visible to the running service. Live SSH performance and an installed-client upgrade are still unverified.
+
 ## Distribution scope
 
 Starting with `remote-v4.0.21-r1`, the user-approved distribution is Windows x64 and Linux x86_64/arm64 desktop packages, with Linux x86_64/arm64 Helper packages only. Current and future macOS packages are discontinued; historical desktop assets and existing remote macOS SSH/service code are retained. Feature parity below describes behavior, not a promise of a macOS release artifact.

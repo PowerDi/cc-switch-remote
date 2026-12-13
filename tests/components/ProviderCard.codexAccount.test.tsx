@@ -110,12 +110,15 @@ function renderCard(
     );
   }
   if (target.type === "remote") {
-    queryClient.setQueryData(["remote-health", targetKey, 0], {
-      reachable: true,
-      helperInstalled: true,
-      helperUpdateAvailable: false,
-      capabilities: options.capabilities ?? ["auth"],
-    });
+    queryClient.setQueryData(
+      ["remote-health", targetKey, 0, "installed-capabilities"],
+      {
+        reachable: true,
+        helperInstalled: true,
+        helperUpdateAvailable: false,
+        capabilities: options.capabilities ?? ["auth"],
+      },
+    );
   }
 
   return render(

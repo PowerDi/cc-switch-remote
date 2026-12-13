@@ -1289,7 +1289,7 @@ pub async fn remote_list_tool_installations(
     profile: RemoteHostProfile,
     tools: Option<Vec<String>>,
     secret: Option<RemoteConnectionSecret>,
-) -> Result<Vec<crate::tool_environment::ToolInstallationReport>, String> {
+) -> Result<Vec<crate::tool_environment::ToolInstallationOverview>, String> {
     validate_profile(&profile).map_err(|e| e.to_string())?;
     let tools_json =
         serde_json::to_string(&tools.unwrap_or_default()).map_err(|e| e.to_string())?;

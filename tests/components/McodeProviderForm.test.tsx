@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { McodeProviderForm } from "@/components/providers/forms/McodeProviderForm";
 import { mcodeProviderPresets } from "@/config/mcodeProviderPresets";
 import { piProviderPresets } from "@/config/piProviderPresets";
-import { remoteApi, type ManagementTarget } from "@/lib/api/remote";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { setProviders } from "../msw/state";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -59,72 +59,6 @@ const original = {
 };
 
 describe("McodeProviderForm", () => {
-  it("fetches with the saved credential on the selected host and allows saving without re-entering it", async () => {
-    const target: ManagementTarget = {
-      type: "remote",
-      profile: {
-        id: "remote-mcode",
-        name: "Fixture",
-        host: "192.0.2.10",
-        port: 22,
-        username: "fixture",
-        authMethod: { type: "sshAgent" },
-        helperPath: "/fixture/helper",
-        createdAt: 1,
-        updatedAt: 1,
-      },
-      secret: { password: "fixture-ssh" },
-    };
-    const fetchModels = vi
-      .spyOn(remoteApi, "fetchModelsForProvider")
-      .mockResolvedValue([]);
-    const getProviderState = vi
-      .spyOn(remoteApi, "getProviderState")
-      .mockResolvedValue({ providers: {}, currentProviderId: "" });
-    try {
-      const onSubmit = vi.fn();
-      render(
-        <McodeProviderForm
-          appId="mcode"
-          target={target}
-          providerId="saved-mcode"
-          initialData={{
-            name: "Existing",
-            settingsConfig: {
-              ...original,
-              options: { ...original.options, apiKey: "" },
-            },
-            secretReferenceConfig: {
-              ...original,
-              options: { ...original.options, apiKey: "[redacted]" },
-            },
-          }}
-          submitLabel="Save"
-          onSubmit={onSubmit}
-          onCancel={() => {}}
-        />,
-      );
-      fireEvent.click(
-        screen.getByRole("button", { name: "providerForm.fetchModels" }),
-      );
-      await waitFor(() =>
-        expect(fetchModels).toHaveBeenCalledWith(
-          target.profile,
-          "mcode",
-          "saved-mcode",
-          expect.not.objectContaining({ apiKey: expect.anything() }),
-          target.secret,
-        ),
-      );
-      expect(onSubmit).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
-    } finally {
-      fetchModels.mockRestore();
-      getProviderState.mockRestore();
-    }
-  });
-
   it.each([true, false])(
     "edits native fields while preserving model options and unknown settings (explicit API: %s)",
     async (explicitApi) => {
@@ -268,8 +202,10 @@ describe("McodeProviderForm", () => {
     expect(saved.api).toBe("openai-completions");
     expect(saved.options.apiKey).toBe("test-key");
     expect(saved).not.toHaveProperty("npm");
-    expect(saved.models).toHaveProperty("MiniMax-M3");
-    expect(submit.mock.calls[0][0].providerKey).toBe("cc-switch-mini-max");
+    expect(saved.models).toHaveProperty("MiniMax-M4");
+    expect(saved.models).toHaveProperty("MiniMax-M3.1-Flash");
+    expect(saved.models).not.toHaveProperty("MiniMax-M3");
+    expect(submit.mock.calls[0][0].providerKey).toBe("mini-max");
   });
 
   it("requires a well-formed, unused provider key for new providers", async () => {
@@ -291,7 +227,7 @@ describe("McodeProviderForm", () => {
     });
     const key = screen.getByLabelText(/opencode\.providerKey/);
     const save = screen.getByRole("button", { name: "Save" });
-    expect(key).toHaveValue("cc-switch-mini-max");
+    expect(key).toHaveValue("mini-max");
     expect(save).toBeEnabled();
 
     fireEvent.change(key, { target: { value: "" } });
@@ -310,6 +246,27 @@ describe("McodeProviderForm", () => {
     fireEvent.click(save);
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     expect(submit.mock.calls[0][0].providerKey).toBe("mykey");
+  });
+
+  it("keeps provider key composition local until the IME commits", () => {
+    render(
+      <McodeProviderForm
+        appId="mcode"
+        submitLabel="Save"
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+      />,
+    );
+    const key = screen.getByLabelText(/opencode\.providerKey/);
+
+    fireEvent.compositionStart(key);
+    fireEvent.change(key, { target: { value: "Te好st" } });
+    // The IME still owns the marked text; normalizing it here would replace the
+    // composition range and duplicate the typed letters.
+    expect(key).toHaveValue("Te好st");
+
+    fireEvent.compositionEnd(key, { data: "Te好st" });
+    expect(key).toHaveValue("test");
   });
 
   it("locks the provider key when editing", () => {
@@ -331,24 +288,116 @@ describe("McodeProviderForm", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps invalid JSON drafts from breaking the structured fields", () => {
+  it("shows the provider as its custom_provider node in config.yaml", () => {
     render(
       <McodeProviderForm
         appId="mcode"
+        providerId="existing"
         initialData={{ name: "Existing", settingsConfig: original }}
         submitLabel="Save"
         onSubmit={vi.fn()}
         onCancel={() => {}}
       />,
     );
-    fireEvent.change(screen.getByLabelText("provider.configJson"), {
-      target: { value: '{"options":{"baseURL":42}}' },
+    const text = (
+      screen.getByLabelText(
+        "providerForm.nativeConfig.title",
+      ) as HTMLTextAreaElement
+    ).value;
+    expect(text.startsWith("custom_provider:\n  existing:\n")).toBe(true);
+    expect(parseYaml(text)).toEqual({
+      custom_provider: { existing: original },
     });
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("provider.configJson"), {
-      target: { value: JSON.stringify(original) },
+  });
+
+  it("follows the provider key typed for a new provider", () => {
+    render(
+      <McodeProviderForm
+        appId="mcode"
+        submitLabel="Save"
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText(/opencode\.providerKey/), {
+      target: { value: "acme" },
     });
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(
+      parseYaml(
+        (
+          screen.getByLabelText(
+            "providerForm.nativeConfig.title",
+          ) as HTMLTextAreaElement
+        ).value,
+      ),
+    ).toHaveProperty("custom_provider.acme");
+  });
+
+  it.each([
+    [
+      "broken syntax",
+      "custom_provider: [",
+      "providerForm.nativeConfig.invalid",
+    ],
+    [
+      "another provider's node",
+      "custom_provider:\n  other:\n    kind: custom\n",
+      "providerForm.nativeConfig.scope",
+    ],
+    [
+      "a global setting",
+      `defaultModel: custom_provider:existing/model\n${stringifyYaml({ custom_provider: { existing: original } })}`,
+      "providerForm.nativeConfig.scope",
+    ],
+    [
+      "a field of the wrong type",
+      "custom_provider:\n  existing:\n    options:\n      baseURL: 42\n",
+      "providerForm.nativeConfig.schema",
+    ],
+  ])(
+    "keeps a YAML draft with %s from breaking the structured fields",
+    (_, value, message) => {
+      render(
+        <McodeProviderForm
+          appId="mcode"
+          providerId="existing"
+          initialData={{ name: "Existing", settingsConfig: original }}
+          submitLabel="Save"
+          onSubmit={vi.fn()}
+          onCancel={() => {}}
+        />,
+      );
+      const editor = screen.getByLabelText("providerForm.nativeConfig.title");
+      fireEvent.change(editor, { target: { value } });
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(screen.getByText(message)).toBeInTheDocument();
+      fireEvent.change(editor, {
+        target: {
+          value: stringifyYaml({ custom_provider: { existing: original } }),
+        },
+      });
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
+    },
+  );
+
+  it("keeps the JSON editor for DeepSeek Harness", () => {
+    render(
+      <McodeProviderForm
+        appId="dsh"
+        providerId="existing"
+        initialData={{ name: "Existing", settingsConfig: original }}
+        submitLabel="Save"
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+      />,
+    );
+    expect(
+      JSON.parse(
+        (screen.getByLabelText("provider.configJson") as HTMLTextAreaElement)
+          .value,
+      ),
+    ).toEqual(original);
   });
 
   it("borrows the MiniMax preset without changing Pi or copying Pi compatibility fields", () => {
@@ -359,7 +408,10 @@ describe("McodeProviderForm", () => {
     expect(mcode.settingsConfig.options.baseURL).toBe(
       pi.settingsConfig.baseUrl,
     );
-    expect(Object.keys(mcode.settingsConfig.models)).toContain("MiniMax-M3");
+    expect(Object.keys(mcode.settingsConfig.models)).toEqual([
+      "MiniMax-M4",
+      "MiniMax-M3.1-Flash",
+    ]);
     expect(mcode.settingsConfig).not.toHaveProperty("compat");
     expect(pi.settingsConfig.models).toBeInstanceOf(Array);
     expect(

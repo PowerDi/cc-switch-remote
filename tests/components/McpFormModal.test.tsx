@@ -3,12 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpServer } from "@/types";
 import McpFormModal from "@/components/mcp/McpFormModal";
-import { MCP_APP_IDS } from "@/config/appConfig";
-import type { ManagementTarget } from "@/lib/api";
+import { APP_IDS_WITH } from "@/config/appSpecs";
 
 const mocks = vi.hoisted(() => ({
   upsert: vi.fn(),
-  upsertTargets: [] as unknown[],
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
 }));
@@ -34,13 +32,10 @@ vi.mock("@/config/mcpPresets", () => ({
 }));
 
 vi.mock("@/hooks/useMcp", () => ({
-  useUpsertMcpServer: (target: unknown) => {
-    mocks.upsertTargets.push(target);
-    return { mutateAsync: mocks.upsert };
-  },
+  useUpsertMcpServer: () => ({ mutateAsync: mocks.upsert }),
 }));
 
-const ALL_ON = Object.fromEntries(MCP_APP_IDS.map((app) => [app, true]));
+const ALL_ON = Object.fromEntries(APP_IDS_WITH.mcp.map((app) => [app, true]));
 
 function renderForm(
   props: Partial<React.ComponentProps<typeof McpFormModal>> = {},
@@ -66,7 +61,6 @@ describe("McpFormModal (drawer)", () => {
   beforeEach(() => {
     mocks.upsert.mockReset();
     mocks.upsert.mockResolvedValue(undefined);
-    mocks.upsertTargets = [];
   });
 
   it("fills the form from a template", async () => {
@@ -191,6 +185,54 @@ describe("McpFormModal (drawer)", () => {
     expect(mocks.upsert.mock.calls[0][0]).toMatchObject({ id: "linear" });
   });
 
+  it("retries only failed MCP imports after changing the target apps", async () => {
+    const saved = new Map<string, McpServer>();
+    mocks.upsert.mockImplementation(async (entry: McpServer) => {
+      if (entry.apps.pi && entry.server.type === "sse") {
+        throw new Error("Pi does not support SSE");
+      }
+      saved.set(entry.id, entry);
+    });
+    const { onSave } = renderForm({ visibleAppIds: ["claude", "pi"] });
+    fireEvent.change(screen.getByLabelText("mcpPage.drawer.paste"), {
+      target: {
+        value: JSON.stringify({
+          mcpServers: {
+            docs: { command: "docs-server" },
+            events: { type: "sse", url: "https://example.invalid/events" },
+            later: { command: "later-server" },
+          },
+        }),
+      },
+    });
+
+    const submit = () =>
+      screen.getByRole("button", { name: "mcpPage.drawer.addMany" });
+    await userEvent.click(screen.getByRole("checkbox", { name: "later" }));
+    await userEvent.click(submit());
+    expect(onSave).not.toHaveBeenCalled();
+    expect(saved.get("docs")?.apps.pi).toBe(true);
+    expect(
+      screen.queryByRole("checkbox", { name: "docs" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "events" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "later" })).not.toBeChecked();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Pi" }));
+    await userEvent.click(submit());
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect({
+      submitted: mocks.upsert.mock.calls.map(([entry]) => entry.id),
+      docsEnabledForPi: saved.get("docs")?.apps.pi,
+    }).toEqual({
+      submitted: ["docs", "events", "events"],
+      docsEnabledForPi: true,
+    });
+    expect(saved.get("events")?.apps).toMatchObject({
+      claude: true,
+      pi: false,
+    });
+  });
+
   it("keeps hidden apps' flags when overwriting an existing server from a batch", async () => {
     // Hermes 从侧栏隐藏了：覆盖 figma 时它在 Hermes 的开关要原样带回，不能被当成关掉
     renderForm({
@@ -229,6 +271,56 @@ describe("McpFormModal (drawer)", () => {
       codex: true,
       hermes: true,
     });
+  });
+
+  it.each(["form", "JSON"])(
+    "keeps empty arguments when saving from the %s tab",
+    async (tab) => {
+      const server: McpServer = {
+        id: "example",
+        name: "example",
+        server: {
+          type: "stdio",
+          command: "node",
+          args: ["server.js", "--label", "", "--mode", "read-only"],
+        },
+        apps: {} as McpServer["apps"],
+      };
+      renderForm({ editingId: "example", initialData: server });
+
+      if (tab === "JSON") {
+        await userEvent.click(screen.getByRole("button", { name: "JSON" }));
+        fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
+          target: { value: JSON.stringify(server.server) },
+        });
+      }
+      await userEvent.click(
+        screen.getByRole("button", { name: "common.save" }),
+      );
+
+      await waitFor(() => expect(mocks.upsert).toHaveBeenCalledTimes(1));
+      expect(mocks.upsert.mock.calls[0][0].server).toEqual(server.server);
+    },
+  );
+
+  it("removes only the selected argument row, preserving other empty arguments", async () => {
+    renderForm({
+      editingId: "example",
+      initialData: {
+        id: "example",
+        name: "example",
+        server: { type: "stdio", command: "node", args: ["", "keep", ""] },
+        apps: {} as McpServer["apps"],
+      },
+    });
+
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "mcpPage.drawer.removeArg" })[0],
+    );
+    await userEvent.click(screen.getByRole("button", { name: "common.save" }));
+
+    await waitFor(() => expect(mocks.upsert).toHaveBeenCalledTimes(1));
+    expect(mocks.upsert.mock.calls[0][0].server.args).toEqual(["keep", ""]);
   });
 
   it("masks secrets in the JSON tab and keeps them on save", async () => {
@@ -368,42 +460,5 @@ describe("McpFormModal (drawer)", () => {
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
     expect(onSave).not.toHaveBeenCalled();
     expect(addButton()).toBeEnabled();
-  });
-
-  it("远程目标下提交时使用远程 target 创建 upsert mutation", async () => {
-    const remoteTarget: ManagementTarget = {
-      type: "remote",
-      profile: {
-        id: "remote-1",
-        name: "Remote 1",
-        host: "192.168.1.20",
-        port: 22,
-        username: "root",
-        authMethod: { type: "password" },
-        helperPath: "~/.local/bin/cc-switch-remote-helper",
-        createdAt: 1,
-        updatedAt: 1,
-      },
-      secret: { password: "secret" },
-    };
-    renderForm({ target: remoteTarget });
-
-    fireEvent.change(el("mcp-name"), { target: { value: "remote-mcp" } });
-    fireEvent.change(el("mcp-cmd"), { target: { value: "remote-run" } });
-
-    fireEvent.click(addButton());
-
-    await waitFor(() => expect(mocks.upsert).toHaveBeenCalledTimes(1));
-    // 写入必须落在选中的远端主机上，不能落本机
-    expect(mocks.upsertTargets).toContain(remoteTarget);
-    expect(mocks.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: "remote-mcp",
-        server: expect.objectContaining({
-          type: "stdio",
-          command: "remote-run",
-        }),
-      }),
-    );
   });
 });

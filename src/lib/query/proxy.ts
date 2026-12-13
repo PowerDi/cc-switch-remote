@@ -88,6 +88,7 @@ export function useAppMode(
     ] as const,
     queryFn: () => proxyApi.getAppMode(appType, target),
     enabled,
+    staleTime: 30_000,
     placeholderData: (previous: AppModeView | undefined) => previous,
   });
 }

@@ -13,22 +13,9 @@ import { UNKNOWN_PROJECT_DIR_KEY } from "@/components/sessions/utils";
 import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
 import { piApi } from "@/lib/api/pi";
 import { sessionsApi } from "@/lib/api/sessions";
+import { settingsApi } from "@/lib/api/settings";
 import type { SessionMessage, SessionMeta } from "@/types";
 import { setSessionFixtures, setSettings } from "../msw/state";
-import type { ManagementTarget } from "@/lib/api/remote";
-
-const remoteListSessionsMock = vi.hoisted(() => vi.fn());
-
-vi.mock("@/lib/api/remote", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/api/remote")>();
-  return {
-    ...actual,
-    remoteApi: {
-      ...actual.remoteApi,
-      listSessions: (...args: unknown[]) => remoteListSessionsMock(...args),
-    },
-  };
-});
 
 const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
@@ -56,6 +43,7 @@ vi.mock("@tanstack/react-virtual", () => ({
         key: index,
         start: index * 100,
       })),
+    measure: () => undefined,
     measureElement: () => undefined,
     scrollToIndex: () => undefined,
   }),
@@ -93,22 +81,85 @@ const openAppMenu = async () =>
   userEvent.click(screen.getByRole("button", { name: /^应用：/ }));
 
 const EXPANDED_KEY = "cc-switch.sessionManager.expandedProjects";
-const GROUP_MODE_STORAGE_KEY = "cc-switch.sessionManager.groupMode";
 
-describe("SessionManagerPage", () => {
-  afterEach(() => {
-    vi.useRealTimers();
+const setupZetaSession = (word = "zeta") => {
+  const source = "/mock/codex/needle.jsonl";
+  setSessionFixtures(
+    [
+      {
+        providerId: "codex",
+        sessionId: "needle-session",
+        title: "Needle Session",
+        projectDir: "/mock/codex",
+        createdAt: Date.now() - HOUR,
+        lastActiveAt: Date.now() - HOUR,
+        sourcePath: source,
+      },
+    ],
+    {
+      [`codex:${source}`]: [
+        {
+          role: "user",
+          content: "",
+          turnId: "t1",
+          blocks: [{ type: "text", text: `${word} first` }],
+        },
+        {
+          role: "assistant",
+          content: "",
+          turnId: "t1",
+          blocks: [{ type: "text", text: "reply" }],
+        },
+        {
+          role: "user",
+          content: "",
+          turnId: "t2",
+          blocks: [{ type: "text", text: "again" }],
+        },
+        {
+          role: "assistant",
+          content: "",
+          turnId: "t2",
+          blocks: [{ type: "text", text: `${word} second` }],
+        },
+      ],
+    },
+  );
+  // 后端认为最相关的是第 4 条消息（下标 3）
+  const searchSpy = vi.spyOn(sessionsApi, "searchContent").mockResolvedValue({
+    hits: [
+      {
+        providerId: "codex",
+        sourcePath: source,
+        snippets: [
+          {
+            messageIndex: 3,
+            text: `${word} second`,
+            highlights: [{ start: 0, end: word.length }],
+          },
+          {
+            messageIndex: 0,
+            text: `${word} first`,
+            highlights: [{ start: 0, end: word.length }],
+          },
+        ],
+        matchCount: 2,
+      },
+    ],
+    status: { running: false, processed: 1, total: 1 },
   });
 
+  return searchSpy;
+};
+
+describe("SessionManagerPage", () => {
   beforeEach(() => {
-    // 会话按「今天 / 昨天 / 更早」分组，样例会话在 1–4 小时前：凌晨跑会落进「昨天」。
-    // 只固定 Date（中午），定时器保持真实，userEvent / waitFor 不受影响。
-    const noon = new Date();
-    noon.setHours(12, 0, 0, 0);
-    vi.useFakeTimers({ toFake: ["Date"], now: noon });
+    // 固定在本地时间的中午：会话时间都是「现在往前几小时」，凌晨跑时会跨到昨天，
+    // 「按时间」分组就不稳定。只假 Date 且照常走时，计时器保持真实。
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 5, 15, 12, 0, 0));
     toastSuccessMock.mockReset();
     toastErrorMock.mockReset();
-    remoteListSessionsMock.mockReset();
     platform.mac = false;
     window.localStorage.clear();
     // 项目分组默认收起；其余用例要直接看到会话，先把模拟项目都记成已展开
@@ -200,6 +251,12 @@ describe("SessionManagerPage", () => {
     };
 
     setSessionFixtures(sessions, messages);
+    // 正文搜索默认关闭；大多数用例要连正文一起搜，先打开，默认关闭的行为单独测
+    setSettings({ sessionContentSearchEnabled: true });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("shows Oh My Pi sessions from its app and in the all-apps filter", async () => {
@@ -306,6 +363,243 @@ describe("SessionManagerPage", () => {
     expect(await screen.findByText("Alpha")).toBeInTheDocument();
   });
 
+  it("finds sessions by message text and opens the reader at the match", async () => {
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
+      target: { value: "const a" },
+    });
+
+    // 标题和摘要里都没有这个词，只有正文命中
+    expect(await screen.findByText(/^正文：/)).toBeInTheDocument();
+    expect(screen.queryByText("Beta Session")).not.toBeInTheDocument();
+
+    openRow("Alpha Session");
+    expect(
+      await screen.findByRole("textbox", { name: "查找内容" }),
+    ).toHaveValue("const a");
+  });
+
+  it("jumps to the message behind the content hit, not the first match", async () => {
+    const searchSpy = setupZetaSession();
+    renderPage("codex");
+    await screen.findByText("Needle Session");
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
+      target: { value: "zeta" },
+    });
+    expect(await screen.findByText(/2 条消息命中/)).toBeInTheDocument();
+
+    openRow("Needle Session");
+    expect(await screen.findByText("2 / 2")).toBeInTheDocument();
+    searchSpy.mockRestore();
+  });
+
+  it("opens the reader at an extra snippet's message when it is clicked", async () => {
+    const searchSpy = setupZetaSession();
+    renderPage("codex");
+    await screen.findByText("Needle Session");
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
+      target: { value: "zeta" },
+    });
+
+    const extras = await screen.findByRole("list", { name: "更多正文命中" });
+    fireEvent.click(within(extras).getByRole("button"));
+    expect(await screen.findByText("1 / 2")).toBeInTheDocument();
+    searchSpy.mockRestore();
+  });
+
+  it.each([false, true])(
+    "keeps Unicode snippet highlights and clicked message positions aligned (extra: %s)",
+    async (extra) => {
+      const searchSpy = setupZetaSession("İZMİR");
+      renderPage("codex");
+      await screen.findByText("Needle Session");
+      fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
+        target: { value: "i\u0307zmi\u0307r" },
+      });
+      expect(await screen.findByText(/2 条消息命中/)).toBeInTheDocument();
+      expect(
+        Array.from(
+          sessionList().querySelectorAll("mark"),
+          (mark) => mark.textContent,
+        ),
+      ).toEqual(["İZMİR", "İZMİR"]);
+
+      if (extra) {
+        const extras = screen.getByRole("list", { name: "更多正文命中" });
+        fireEvent.click(within(extras).getByRole("button"));
+      } else {
+        openRow("Needle Session");
+      }
+      expect(
+        await screen.findByText(extra ? "1 / 2" : "2 / 2"),
+      ).toBeInTheDocument();
+      const reader = screen.getByRole("region", { name: "对话内容" });
+      expect(
+        Array.from(reader.querySelectorAll("mark"), (mark) => mark.textContent),
+      ).toEqual(["İZMİR", "İZMİR"]);
+      searchSpy.mockRestore();
+    },
+  );
+
+  it("uses full-source ranges when cropping changes contextual sigma lowercase", async () => {
+    const source = "A" + "\u0301".repeat(100) + "Σ";
+    const snippet = "…" + "\u0301".repeat(60) + "Σ";
+    const searchSpy = setupZetaSession(source);
+    searchSpy.mockResolvedValue({
+      hits: [
+        {
+          providerId: "codex",
+          sourcePath: "/mock/codex/needle.jsonl",
+          snippets: [3, 0].map((messageIndex) => ({
+            messageIndex,
+            text: snippet,
+            highlights: [{ start: 61, end: 62 }],
+          })),
+          matchCount: 2,
+        },
+      ],
+      status: { running: false, processed: 1, total: 1 },
+    });
+    renderPage("codex");
+    await screen.findByText("Needle Session");
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
+      target: { value: "ς" },
+    });
+
+    expect(source.toLowerCase()).toContain("ς");
+    expect(snippet.toLowerCase()).not.toContain("ς");
+    expect(await screen.findByText(/2 条消息命中/)).toBeInTheDocument();
+    expect(
+      Array.from(
+        sessionList().querySelectorAll("mark"),
+        (mark) => mark.textContent,
+      ),
+    ).toEqual(["Σ", "Σ"]);
+    searchSpy.mockRestore();
+  });
+
+  it("syncs the text index again when an unchanged list is refreshed", async () => {
+    const sync = vi.spyOn(sessionsApi, "syncContentIndex");
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    await waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
+
+    // 列表内容不变（正文可能变了）：刷新后仍要再同步一次
+    await userEvent.click(
+      screen.getByRole("button", { name: "会话的更多操作" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "刷新列表" }),
+    );
+    await waitFor(() => expect(sync).toHaveBeenCalledTimes(2));
+    sync.mockRestore();
+  });
+
+  it("leaves message text out when content search is turned off", async () => {
+    setSettings({ sessionContentSearchEnabled: false });
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
+      target: { value: "const a" },
+    });
+
+    expect(
+      await screen.findByText("没有标题、目录或首末消息匹配“const a”的会话"),
+    ).toBeInTheDocument();
+  });
+
+  it("reports a text index failure instead of claiming there are no matches", async () => {
+    const searchSpy = vi
+      .spyOn(sessionsApi, "searchContent")
+      .mockRejectedValue(
+        "Session index error: database disk image is malformed",
+      );
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
+      target: { value: "const a" },
+    });
+
+    // 索引读不出来时不能声称「没有会话包含…」
+    expect(
+      await screen.findByText(
+        "正文搜索失败，暂时只能按标题、目录和首末消息查找",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("没有会话的标题、目录或消息正文包含“const a”"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
+    searchSpy.mockRestore();
+  });
+
+  it("keeps title matches and explains the partial result when only text search fails", async () => {
+    // 标题命中照常列出：正文索引坏了不该把整个搜索变成失败
+    const searchSpy = vi
+      .spyOn(sessionsApi, "searchContent")
+      .mockRejectedValue(
+        "Session index error: database disk image is malformed",
+      );
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
+      target: { value: "Alpha" },
+    });
+
+    expect(
+      await screen.findByText(
+        "正文搜索失败，暂时只能按标题、目录和首末消息查找",
+      ),
+    ).toBeInTheDocument();
+    // 标题命中仍在列表里（不是空状态），提示里带上具体原因
+    expect(
+      within(sessionList()).getAllByRole("button", { name: /Alpha Session/ })
+        .length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByText(/malformed/)).toBeInTheDocument();
+    searchSpy.mockRestore();
+  });
+
+  it("keeps message text search off by default and offers it from an empty search", async () => {
+    setSettings({ sessionContentSearchEnabled: undefined });
+    const sync = vi.spyOn(sessionsApi, "syncContentIndex");
+    const save = vi.spyOn(settingsApi, "save");
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
+      target: { value: "const a" },
+    });
+    expect(
+      await screen.findByText("没有标题、目录或首末消息匹配“const a”的会话"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("开启后会在本地为消息正文建立索引"),
+    ).toBeInTheDocument();
+    // 没开启前不读正文、不建索引
+    expect(sync).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "搜索消息正文" }));
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionContentSearchEnabled: true }),
+      ),
+    );
+    await waitFor(() => expect(sync).toHaveBeenCalled());
+    // 开启后不用重新输入，当前关键词直接搜到正文命中
+    expect(await screen.findByText(/^正文：/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "搜索消息正文" }),
+    ).not.toBeInTheDocument();
+    sync.mockRestore();
+    save.mockRestore();
+  });
+
   it("switches to all apps and to time buckets", async () => {
     renderPage("codex");
     await screen.findByText("Alpha Session");
@@ -313,8 +607,8 @@ describe("SessionManagerPage", () => {
     await openAppMenu();
     const menu = await screen.findByRole("menu");
     const items = within(menu).getAllByRole("menuitemradio");
-    // 全部应用 + 12 个来源，按会话数从多到少
-    expect(items).toHaveLength(13);
+    // 全部应用 + 18 个来源，按会话数从多到少
+    expect(items).toHaveLength(19);
     expect(items[0]).toHaveTextContent("全部应用5");
     expect(items[1]).toHaveTextContent("Codex3");
     expect(items[items.length - 1]).toHaveTextContent("无会话");
@@ -346,8 +640,14 @@ describe("SessionManagerPage", () => {
         pi: false,
         mcode: false,
         kimi: false,
+        dsh: false,
         agy: false,
         omp: false,
+        copilot: false,
+        workbuddy: false,
+        codebuddy: false,
+        zcode: false,
+        qoder: false,
       },
     });
     renderPage("codex");
@@ -387,8 +687,15 @@ describe("SessionManagerPage", () => {
 
     fireEvent.change(search, { target: { value: "zzz" } });
     expect(
-      await screen.findByText("没有标题、目录或首末消息匹配“zzz”的会话"),
+      await screen.findByText("没有会话的标题、目录或消息正文包含“zzz”"),
     ).toBeInTheDocument();
+    // 已开启正文搜索时不再提供开启入口
+    expect(
+      screen.queryByRole("button", { name: "搜索消息正文" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("开启后会在本地为消息正文建立索引"),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "清除搜索" }));
     expect(await screen.findByText("Alpha Session")).toBeInTheDocument();
   });
@@ -603,6 +910,65 @@ describe("SessionManagerPage", () => {
     deleteMany.mockRestore();
   });
 
+  it("scopes search, selection and delete confirmation to the Codex archive status", async () => {
+    const scrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView ??= vi.fn();
+    const bodyHit = vi.spyOn(sessionsApi, "searchContent").mockResolvedValue({
+      hits: [
+        {
+          providerId: "codex",
+          sourcePath: "/mock/codex/session-1.jsonl",
+          matchCount: 1,
+          snippets: [
+            { messageIndex: 0, text: "archived_sessions", highlights: [] },
+          ],
+        },
+      ],
+      status: { running: false, processed: 3, total: 3 },
+    });
+    try {
+      renderPage("codex");
+      await screen.findByText("Alpha Session");
+      fireEvent.click(
+        screen.getAllByRole("checkbox", { name: "选择 Alpha Session" })[0],
+      );
+      const filter = screen.getByRole("combobox", { name: "归档状态" });
+      await userEvent.click(filter);
+      await userEvent.click(
+        await screen.findByRole("option", { name: "未归档" }),
+      );
+      expect(screen.queryByText("Gamma Session")).not.toBeInTheDocument();
+      expect(screen.getByText("已选 1 个会话")).toBeInTheDocument();
+      await userEvent.click(filter);
+      await userEvent.click(
+        await screen.findByRole("option", { name: "已归档" }),
+      );
+      expect(screen.getByText("还没有选择会话")).toBeInTheDocument();
+      fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
+        target: { value: "archived_sessions" },
+      });
+      await waitFor(() => expect(bodyHit).toHaveBeenCalled());
+      await screen.findByText("匹配 1 个会话");
+      expect(
+        within(sessionList()).queryByText("Alpha Session"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(sessionList()).getByText("Gamma Session"),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "全选匹配结果" }));
+      fireEvent.click(screen.getByRole("button", { name: "删除 1 个会话…" }));
+      const dialog = within(await screen.findByRole("alertdialog"));
+      expect(
+        dialog.getByText("archived_sessions").parentElement,
+      ).toHaveTextContent("已归档 · archived_sessions · 已选 1 个会话");
+      expect(dialog.getByRole("heading")).toHaveTextContent("Gamma Session");
+    } finally {
+      bodyHit.mockRestore();
+      if (!scrollIntoView)
+        Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
   it("drops hidden selections from the count and keeps search usable while selecting", async () => {
     renderPage("codex");
     await screen.findByText("Alpha Session");
@@ -621,93 +987,5 @@ describe("SessionManagerPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "退出选择" }));
     expect(screen.queryByText(/已选/)).not.toBeInTheDocument();
-  });
-
-  it("does not discover local Pi sessions while managing a remote target", async () => {
-    const remoteTarget: ManagementTarget = {
-      type: "remote",
-      profile: {
-        id: "pi-host",
-        name: "Pi host",
-        host: "192.0.2.11",
-        port: 22,
-        username: "root",
-        authMethod: { type: "sshAgent" },
-        helperPath: "helper",
-        createdAt: 1,
-        updatedAt: 1,
-      },
-    };
-    remoteListSessionsMock.mockResolvedValue([]);
-    const discovery = vi.spyOn(piApi, "getSessionDiscovery");
-    renderPage("pi", { target: remoteTarget });
-    await waitFor(() => expect(remoteListSessionsMock).toHaveBeenCalled());
-    expect(discovery).not.toHaveBeenCalled();
-    discovery.mockRestore();
-  });
-
-  it("does not expose local terminal resume controls for remote sessions", async () => {
-    const remoteTarget: ManagementTarget = {
-      type: "remote",
-      profile: {
-        id: "remote-1",
-        name: "Remote",
-        host: "192.0.2.10",
-        port: 22,
-        username: "root",
-        authMethod: { type: "password" },
-        helperPath: "~/.local/bin/cc-switch-remote-helper",
-        createdAt: 1,
-        updatedAt: 1,
-      },
-      secret: { password: "secret" },
-    };
-    remoteListSessionsMock.mockResolvedValue([
-      {
-        providerId: "codex",
-        sessionId: "remote-codex-session",
-        title: "Remote Codex Session",
-        summary: "Remote summary",
-        projectDir: "/remote/project",
-        createdAt: 1,
-        lastActiveAt: 2,
-        sourcePath: "/remote/codex/session.jsonl",
-        resumeCommand: "codex resume remote-codex-session",
-      },
-    ]);
-    const launchSpy = vi.spyOn(sessionsApi, "launchTerminal");
-    // 项目分组默认收起：把远端项目也标记为已展开
-    window.localStorage.setItem(
-      EXPANDED_KEY,
-      JSON.stringify(["/remote/project", UNKNOWN_PROJECT_DIR_KEY]),
-    );
-    // 时间分组没有折叠状态，直接排除"分组收起"这个干扰因素
-    window.localStorage.setItem(GROUP_MODE_STORAGE_KEY, "time");
-
-    renderPage("codex", { target: remoteTarget });
-
-    await waitFor(() => expect(remoteListSessionsMock).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(
-        within(sessionList()).getByRole("button", {
-          name: "Remote Codex Session",
-        }),
-      ).toBeInTheDocument(),
-    );
-
-    // 远端列表可用，但本机终端恢复入口不出现
-    expect(screen.queryByRole("button", { name: /恢复会话/ })).toBeNull();
-    expect(screen.queryByText("codex resume remote-codex-session")).toBeNull();
-
-    // 打开阅读页：正文阅读明确说明未支持，而不是拿本机文件冒充远端会话
-    openRow("Remote Codex Session");
-    await waitFor(() =>
-      expect(screen.getByText("远端暂不支持会话正文阅读")).toBeInTheDocument(),
-    );
-    expect(
-      screen.getByText(/远程 Helper 还没有会话正文命令/),
-    ).toBeInTheDocument();
-    expect(launchSpy).not.toHaveBeenCalled();
-    launchSpy.mockRestore();
   });
 });

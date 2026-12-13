@@ -6,13 +6,15 @@ import type {
   SettingsFormState,
   ResolvedDirectories,
 } from "@/hooks/useSettings";
-import type { DirectoryAppId } from "./DirectorySettings";
+import {
+  directoryFieldForApp,
+  type DirectoryAppId,
+} from "@/config/directoryApps";
 import { useTargetCapability } from "@/hooks/useTargetCapability";
 import { getManagementTargetKey } from "@/lib/managementTarget";
 import {
   AppConfigSection,
-  DIRECTORY_APPS,
-  DIRECTORY_FIELD,
+  REMOTE_DIRECTORY_APPS,
 } from "./sections/AppConfigSection";
 
 /** Reuse the local module; directory changes are saved by the remote settings service. */
@@ -31,11 +33,14 @@ export function RemoteAppConfigSection({
   const ompSupported = useTargetCapability(target, "omp");
   const [draft, setDraft] = useState(settings);
   useEffect(() => setDraft(settings), [settings]);
-  const supportedApps = DIRECTORY_APPS.filter(
+  const supportedApps = REMOTE_DIRECTORY_APPS.filter(
     (app) => app !== "omp" || ompSupported,
   );
   const changeDirectory = (app: DirectoryAppId, value?: string) => {
-    setDraft((previous) => ({ ...previous, [DIRECTORY_FIELD[app]]: value }));
+    setDraft((previous) => ({
+      ...previous,
+      [directoryFieldForApp(app, draft)]: value,
+    }));
   };
   const saveDirectories = async (updates: Partial<Settings>) => {
     if (!(await onSave(updates))) return;
@@ -45,7 +50,7 @@ export function RemoteAppConfigSection({
     });
   };
   const resolvedDirs = Object.fromEntries(
-    ["appConfig", ...DIRECTORY_APPS].map((app) => [app, ""]),
+    ["appConfig", ...REMOTE_DIRECTORY_APPS].map((app) => [app, ""]),
   ) as unknown as ResolvedDirectories;
   return (
     <AppConfigSection
@@ -58,14 +63,14 @@ export function RemoteAppConfigSection({
       onAutoSave={(updates) => onSave(updates as Partial<Settings>)}
       onDirectoryChange={changeDirectory}
       onResetDirectory={async (app) => {
-        if (await onSave({ [DIRECTORY_FIELD[app]]: undefined }))
+        if (await onSave({ [directoryFieldForApp(app, draft)]: undefined }))
           changeDirectory(app, undefined);
       }}
       onSaveDirectories={async () =>
         saveDirectories(
           Object.fromEntries(
             supportedApps.map((app) => {
-              const field = DIRECTORY_FIELD[app];
+              const field = directoryFieldForApp(app, draft);
               const value = draft[field];
               return [
                 field,

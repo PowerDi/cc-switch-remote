@@ -9,10 +9,8 @@ import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AddProviderDialog } from "@/components/providers/AddProviderDialog";
 import type { ProviderFormValues } from "@/components/providers/forms/ProviderForm";
+import { APP_IDS } from "@/config/appSpecs";
 import { codexProviderPresets } from "@/config/codexProviderPresets";
-import type { UniversalProviderPreset } from "@/config/universalProviderPresets";
-import type { ManagementTarget } from "@/lib/api";
-import type { UniversalProvider } from "@/types";
 import { providersApi } from "@/lib/api";
 import type { ProviderEditorView } from "@/lib/api/providers";
 import { usePresetStep } from "@/components/providers/forms/presetStep";
@@ -47,62 +45,20 @@ let mockProjectedBase: Record<string, unknown> | null = null;
 // 投影成那份底的草稿（预设或模板）。
 let mockProjectedDraft: Record<string, unknown> | undefined;
 let submitReadyCallbacks: Array<(isReady: boolean) => void> = [];
+let submittingCallbacks: Array<(submitting: boolean) => void> = [];
+let stackLayoutCallbacks: Array<(stackLayout: boolean) => void> = [];
 // 对话框是否把「统一供应商」入口交给表单：只有 `showUniversalTab` 为真时才传。
 let universalProps: {
   onUniversalPresetSelect?: unknown;
   onManageUniversalProviders?: unknown;
 } = {};
 
-const apiMocks = vi.hoisted(() => ({
-  getAllUniversalProviders: vi.fn(),
-  upsertUniversalProvider: vi.fn(),
-  syncUniversalProvider: vi.fn(),
-}));
-
-vi.mock("@/lib/api/providers", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/api/providers")>(
-    "@/lib/api/providers",
-  );
-  return {
-    ...actual,
-    universalProvidersApi: {
-      getAll: (...args: unknown[]) =>
-        apiMocks.getAllUniversalProviders(...args),
-      upsert: (...args: unknown[]) => apiMocks.upsertUniversalProvider(...args),
-      sync: (...args: unknown[]) => apiMocks.syncUniversalProvider(...args),
-    },
-  };
-});
-
-const universalProviderFromModal: UniversalProvider = {
-  id: "universal-remote-provider",
-  name: "Remote Unified Provider",
-  providerType: "newapi",
-  baseUrl: "https://api.example.com",
-  apiKey: "sk-test",
-  apps: { claude: true, codex: true, gemini: true },
-  models: {},
-};
-
-vi.mock("@/components/universal/UniversalProviderFormModal", () => ({
-  UniversalProviderFormModal: ({
-    isOpen,
-    onSave,
-  }: {
-    isOpen: boolean;
-    onSave: (provider: UniversalProvider) => void;
-  }) =>
-    isOpen ? (
-      <button type="button" onClick={() => onSave(universalProviderFromModal)}>
-        save-universal-provider
-      </button>
-    ) : null,
-}));
-
 vi.mock("@/components/providers/forms/ProviderForm", () => ({
   ProviderForm: ({
     onSubmit,
     onSubmitReadyChange,
+    onSubmittingChange,
+    onStackLayoutChange,
     onManageAuthAccounts,
     onEditorBaseChange,
     onUniversalPresetSelect,
@@ -110,12 +66,14 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
   }: {
     onSubmit: (values: ProviderFormValues) => void;
     onSubmitReadyChange?: (isReady: boolean) => void;
+    onSubmittingChange?: (submitting: boolean) => void;
+    onStackLayoutChange?: (stackLayout: boolean) => void;
     onManageAuthAccounts?: (target: "codex_oauth") => void;
     onEditorBaseChange?: (
       base: Record<string, unknown> | null,
       draft?: Record<string, unknown>,
     ) => void;
-    onUniversalPresetSelect?: (preset: UniversalProviderPreset) => void;
+    onUniversalPresetSelect?: unknown;
     onManageUniversalProviders?: unknown;
   }) => {
     const presetStep = usePresetStep();
@@ -130,6 +88,16 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
         onSubmitReadyChange(mockFormReady);
       }
     }, [onSubmitReadyChange]);
+    useEffect(() => {
+      if (onSubmittingChange) {
+        submittingCallbacks.push(onSubmittingChange);
+      }
+    }, [onSubmittingChange]);
+    useEffect(() => {
+      if (onStackLayoutChange) {
+        stackLayoutCallbacks.push(onStackLayoutChange);
+      }
+    }, [onStackLayoutChange]);
     useEffect(() => {
       onEditorBaseChange?.(mockProjectedBase, mockProjectedDraft);
     }, [onEditorBaseChange]);
@@ -155,44 +123,14 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
         >
           manage-auth
         </button>
-        <button
-          type="button"
-          onClick={() =>
-            onUniversalPresetSelect?.({
-              key: "newapi",
-            } as unknown as UniversalProviderPreset)
-          }
-        >
-          pick-universal
-        </button>
       </form>
     );
   },
 }));
 
 vi.mock("@/components/providers/AuthSettingsPanel", () => ({
-  AuthSettingsPanel: ({
-    target,
-    managementTarget,
-    onClose,
-  }: {
-    target: string | null;
-    managementTarget?: ManagementTarget;
-    onClose: () => void;
-  }) =>
-    target ? (
-      <div data-testid="auth-settings-panel">
-        {target}
-        <output data-testid="auth-settings-target">
-          {managementTarget?.type === "remote"
-            ? `remote:${managementTarget.profile.id}`
-            : "local"}
-        </output>
-        <button type="button" onClick={onClose}>
-          close-auth-settings
-        </button>
-      </div>
-    ) : null,
+  AuthSettingsPanel: ({ target }: { target: string | null }) =>
+    target ? <div data-testid="auth-settings-panel">{target}</div> : null,
 }));
 
 describe("AddProviderDialog", () => {
@@ -203,9 +141,8 @@ describe("AddProviderDialog", () => {
     mockProjectedBase = null;
     mockProjectedDraft = undefined;
     submitReadyCallbacks = [];
-    apiMocks.getAllUniversalProviders.mockReset().mockResolvedValue({});
-    apiMocks.upsertUniversalProvider.mockReset().mockResolvedValue(undefined);
-    apiMocks.syncUniversalProvider.mockReset().mockResolvedValue(undefined);
+    submittingCallbacks = [];
+    stackLayoutCallbacks = [];
     mockFormValues = {
       name: "Test Provider",
       websiteUrl: "https://provider.example.com",
@@ -491,52 +428,6 @@ describe("AddProviderDialog", () => {
     );
   });
 
-  it("远程目标下「管理账号」打开同一目标的授权中心，返回后回到添加页", async () => {
-    const remoteTarget: ManagementTarget = {
-      type: "remote",
-      profile: {
-        id: "remote-1",
-        name: "Remote Host",
-        host: "192.168.123.206",
-        port: 22,
-        username: "root",
-        authMethod: { type: "password" },
-        helperPath: "/root/.local/bin/cc-switch-remote-helper",
-        createdAt: 1,
-        updatedAt: 1,
-      },
-    };
-    const handleOpenChange = vi.fn();
-
-    render(
-      <AddProviderDialog
-        open
-        onOpenChange={handleOpenChange}
-        appId="codex"
-        target={remoteTarget}
-        onSubmit={vi.fn()}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "manage-auth" }));
-    expect(screen.getByTestId("auth-settings-panel")).toHaveTextContent(
-      "codex_oauth",
-    );
-    expect(screen.getByTestId("auth-settings-target")).toHaveTextContent(
-      "remote:remote-1",
-    );
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "close-auth-settings" }),
-    );
-    expect(screen.queryByTestId("auth-settings-panel")).not.toBeInTheDocument();
-    // 返回只关掉授权中心：添加页和表单还在
-    expect(
-      screen.getByRole("button", { name: "manage-auth" }),
-    ).toBeInTheDocument();
-    expect(handleOpenChange).not.toHaveBeenCalled();
-  });
-
   it("clears the nested auth panel before the dialog reopens", async () => {
     const props = {
       onOpenChange: vi.fn(),
@@ -599,6 +490,44 @@ context_window = 500000
     const submitted = handleSubmit.mock.calls[0][0];
     expect(submitted.icon).toBeUndefined();
     expect(submitted.iconColor).toBeUndefined();
+  });
+
+  it.each([
+    ["绑了 xAI 账号时新建一张卡", "user-a", false],
+    ["不绑账号时补回固定的种子卡", undefined, true],
+  ] as const)("Grok Official：%s", async (_label, accountId, ensureSeed) => {
+    const handleSubmit = vi.fn().mockResolvedValue(undefined);
+    mockFormValues = {
+      name: "Grok Official",
+      websiteUrl: "https://x.ai/grok",
+      settingsConfig: JSON.stringify({ config: "" }),
+      presetId: "grokbuild-official",
+      presetCategory: "official",
+      meta: accountId
+        ? {
+            authBinding: {
+              source: "managed_account",
+              authProvider: "xai_oauth",
+              accountId,
+            },
+          }
+        : undefined,
+    };
+
+    render(
+      <AddProviderDialog
+        open
+        onOpenChange={vi.fn()}
+        appId="grokbuild"
+        onSubmit={handleSubmit}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "common.add" }));
+    await waitFor(() => expect(handleSubmit).toHaveBeenCalledTimes(1));
+    expect(handleSubmit.mock.calls[0][0].ensureGrokBuildOfficialSeed).toBe(
+      ensureSeed,
+    );
   });
 
   it("Pi 添加供应商时仅提交供应商目录", async () => {
@@ -691,92 +620,106 @@ context_window = 500000
   });
 
   // 统一供应商只能投影到 Claude Code / Codex / Gemini（后端 `UniversalProviderApps`），
-  // 所以对话框对 omp 不能把入口交给表单；Claude Code 作为对照必须照旧传。
-  it("只有能接收统一供应商的应用才拿到统一预设入口", async () => {
+  // 其他应用（包括以后新增的）都不能把入口交给表单。
+  it.each(APP_IDS)(
+    "只有能接收统一供应商的应用才拿到统一预设入口：%s",
+    async (appId) => {
+      render(
+        <AddProviderDialog
+          open
+          onOpenChange={vi.fn()}
+          appId={appId}
+          onSubmit={vi.fn()}
+        />,
+      );
+      await screen.findByRole("button", { name: "common.add" });
+      const expected = ["claude", "codex", "gemini"].includes(appId)
+        ? "function"
+        : "undefined";
+      expect(universalProps.onUniversalPresetSelect).toBeTypeOf(expected);
+      expect(universalProps.onManageUniversalProviders).toBeTypeOf(expected);
+    },
+  );
+
+  it("resets stackLayout and submitting state when switching appId or reopening", async () => {
+    const props = {
+      onOpenChange: vi.fn(),
+      onSubmit: vi.fn(),
+    };
+    const { rerender } = render(
+      <AddProviderDialog open appId="codex" {...props} />,
+    );
+
+    const addButton = await screen.findByRole("button", { name: "common.add" });
+    await waitFor(() => expect(stackLayoutCallbacks.length).toBeGreaterThan(0));
+
+    act(() => {
+      stackLayoutCallbacks.at(-1)?.(true);
+      submittingCallbacks.at(-1)?.(true);
+    });
+    expect(screen.getByText("Codex（聚合模式）")).toBeInTheDocument();
+    expect(addButton).toBeDisabled();
+
+    rerender(<AddProviderDialog open appId="gemini" {...props} />);
+    await waitFor(() =>
+      expect(screen.queryByText("Codex（聚合模式）")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: "common.add" })).toBeEnabled();
+
+    act(() => submittingCallbacks.at(-1)?.(true));
+    expect(screen.getByRole("button", { name: "common.add" })).toBeDisabled();
+
+    rerender(<AddProviderDialog open={false} appId="gemini" {...props} />);
+    rerender(<AddProviderDialog open appId="gemini" {...props} />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "common.add" })).toBeEnabled(),
+    );
+  });
+
+  it("does not close a newly opened dialog when a previous app save resolves late", async () => {
+    let resolveSave!: () => void;
+    const handleSubmit = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    const handleOpenChange = vi.fn();
+
     const { rerender } = render(
       <AddProviderDialog
         open
-        onOpenChange={vi.fn()}
-        appId="omp"
-        onSubmit={vi.fn()}
+        onOpenChange={handleOpenChange}
+        appId="codex"
+        onSubmit={handleSubmit}
       />,
     );
-    await screen.findByRole("button", { name: "common.add" });
-    expect(universalProps.onUniversalPresetSelect).toBeUndefined();
-    expect(universalProps.onManageUniversalProviders).toBeUndefined();
+
+    fireEvent.click(await screen.findByRole("button", { name: "common.add" }));
+    await waitFor(() => expect(handleSubmit).toHaveBeenCalledTimes(1));
 
     rerender(
       <AddProviderDialog
-        open
-        onOpenChange={vi.fn()}
-        appId="claude"
-        onSubmit={vi.fn()}
+        open={false}
+        onOpenChange={handleOpenChange}
+        appId="codex"
+        onSubmit={handleSubmit}
       />,
     );
-    await waitFor(() =>
-      expect(universalProps.onUniversalPresetSelect).toBeTypeOf("function"),
-    );
-    expect(universalProps.onManageUniversalProviders).toBeTypeOf("function");
-  });
-
-  it("添加远程统一供应商后同步到具体应用供应商配置", async () => {
-    const editorView = vi
-      .spyOn(providersApi, "getEditorView")
-      .mockResolvedValue({ settings: {}, inactive: [] });
-    const remoteTarget: ManagementTarget = {
-      type: "remote",
-      profile: {
-        id: "remote-1",
-        name: "Remote Host",
-        host: "192.168.123.206",
-        port: 22,
-        username: "root",
-        authMethod: { type: "password" },
-        helperPath: "/root/.local/bin/cc-switch-remote-helper",
-        createdAt: 1,
-        updatedAt: 1,
-      },
-    };
-
-    const handleOpenChange = vi.fn();
-
-    render(
+    rerender(
       <AddProviderDialog
         open
         onOpenChange={handleOpenChange}
-        appId="claude"
-        target={remoteTarget}
-        onSubmit={vi.fn()}
+        appId="gemini"
+        onSubmit={handleSubmit}
       />,
     );
+    handleOpenChange.mockClear();
 
-    // Claude 的表单要等 live 底读回来才渲染。
-    // v4 把"统一供应商"入口放进表单的预设选择里：点它打开弹窗
-    fireEvent.click(
-      await screen.findByRole("button", { name: "pick-universal" }),
-    );
-    expect(editorView).toHaveBeenCalledWith(
-      "claude",
-      {},
-      undefined,
-      undefined,
-      undefined,
-      remoteTarget,
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "save-universal-provider" }),
-    );
+    await act(async () => {
+      resolveSave();
+    });
 
-    await waitFor(() =>
-      expect(apiMocks.upsertUniversalProvider).toHaveBeenCalledWith(
-        universalProviderFromModal,
-        remoteTarget,
-      ),
-    );
-    expect(apiMocks.syncUniversalProvider).toHaveBeenCalledWith(
-      "universal-remote-provider",
-      remoteTarget,
-    );
-    expect(handleOpenChange).toHaveBeenCalledWith(false);
+    expect(handleOpenChange).not.toHaveBeenCalled();
   });
 });

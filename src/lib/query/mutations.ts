@@ -87,23 +87,25 @@ export const useAddProviderMutation = (
       } = providerInput;
 
       if (appId === "claude-desktop" && ensureClaudeDesktopOfficialSeed) {
-        await providersApi.ensureClaudeDesktopOfficialProvider(target);
+        const inserted =
+          await providersApi.ensureClaudeDesktopOfficialProvider(target);
         const providers = await providersApi.getAll(appId, target);
         const officialProvider = providers["claude-desktop-official"];
         if (!officialProvider) {
           throw new Error("Claude Desktop official provider was not created");
         }
-        return officialProvider;
+        return { provider: officialProvider, alreadyExisted: !inserted };
       }
 
       if (appId === "grokbuild" && ensureGrokBuildOfficialSeed) {
-        await providersApi.ensureGrokBuildOfficialProvider(target);
+        const inserted =
+          await providersApi.ensureGrokBuildOfficialProvider(target);
         const providers = await providersApi.getAll(appId, target);
         const officialProvider = providers[GROKBUILD_OFFICIAL_PROVIDER_ID];
         if (!officialProvider) {
           throw new Error("Grok Build official provider was not created");
         }
-        return officialProvider;
+        return { provider: officialProvider, alreadyExisted: !inserted };
       }
 
       let id: string;
@@ -143,9 +145,9 @@ export const useAddProviderMutation = (
       // 第 4 参是 target、第 5 参是 editorSave：两者都是必传的位置参数，
       // 顺序写错会让远端保存带上本机目标或丢掉冲突保护。
       await providersApi.add(newProvider, appId, addToLive, target, editorSave);
-      return newProvider;
+      return { provider: newProvider, alreadyExisted: false };
     },
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       await queryClient.invalidateQueries({
         queryKey: providerQueryKey(appId, target),
       });
@@ -175,14 +177,25 @@ export const useAddProviderMutation = (
         }
       }
 
-      toast.success(
-        t("notifications.providerAdded", {
-          defaultValue: "供应商已添加",
-        }),
-        {
-          closeButton: true,
-        },
-      );
+      if (result.alreadyExisted) {
+        toast.info(
+          t("notifications.officialProviderExists", {
+            defaultValue: "该官方供应商已存在，无需重复添加",
+          }),
+          {
+            closeButton: true,
+          },
+        );
+      } else {
+        toast.success(
+          t("notifications.providerAdded", {
+            defaultValue: "供应商已添加",
+          }),
+          {
+            closeButton: true,
+          },
+        );
+      }
     },
     onError: (error: Error) => {
       // 编辑冲突由对话框让用户选保留哪一边，不弹失败提示。

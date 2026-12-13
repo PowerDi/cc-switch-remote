@@ -117,7 +117,10 @@ mod tests {
         )
         .unwrap());
         let db = crate::database::Database::init().unwrap();
-        let saved = db.get_provider_by_id("native", "omp").unwrap().unwrap();
+        let saved = db
+            .get_provider_by_id("native", &crate::app_config::AppType::Omp)
+            .unwrap()
+            .unwrap();
         assert_eq!(
             saved.meta.unwrap().usage_script.unwrap().api_key.as_deref(),
             Some("remote-script-key")
@@ -558,8 +561,12 @@ mod tests {
             }}),
             None,
         );
-        db.save_provider("mcode", &provider).unwrap();
-        let before = db.get_all_providers("mcode").unwrap().len();
+        db.save_provider(&crate::app_config::AppType::Mcode, &provider)
+            .unwrap();
+        let before = db
+            .get_all_providers(&crate::app_config::AppType::Mcode)
+            .unwrap()
+            .len();
         let worker = std::thread::spawn(move || {
             for _ in 0..3 {
                 let (mut stream, _) = listener.accept().unwrap();
@@ -621,9 +628,14 @@ mod tests {
             assert_eq!(result["data"][0]["id"], expected, "{result}");
         }
         worker.join().unwrap();
-        assert_eq!(db.get_all_providers("mcode").unwrap().len(), before);
         assert_eq!(
-            db.get_provider_by_id("existing-fixture", "mcode")
+            db.get_all_providers(&crate::app_config::AppType::Mcode)
+                .unwrap()
+                .len(),
+            before
+        );
+        assert_eq!(
+            db.get_provider_by_id("existing-fixture", &crate::app_config::AppType::Mcode)
                 .unwrap()
                 .unwrap()
                 .settings_config,
@@ -733,7 +745,8 @@ mod tests {
             None,
         );
         let db = crate::Database::init().unwrap();
-        db.save_provider("codex", &provider).unwrap();
+        db.save_provider(&crate::app_config::AppType::Codex, &provider)
+            .unwrap();
         let app = crate::app_config::AppType::Codex;
         let rows = commands::list_providers(app.clone()).unwrap();
         let mut edited = rows["fixture-codex"].clone();
@@ -763,7 +776,7 @@ mod tests {
         )
         .is_err());
         let unchanged = db
-            .get_provider_by_id("fixture-codex", "codex")
+            .get_provider_by_id("fixture-codex", &crate::app_config::AppType::Codex)
             .unwrap()
             .unwrap();
         assert_eq!(unchanged.settings_config["config"], stored_text);
@@ -774,8 +787,11 @@ mod tests {
         assert!(
             commands::update_provider_from_editor(app, &edited.to_string(), None, &editor).unwrap()
         );
-        let saved = db
-            .get_provider_by_id("fixture-codex", "codex")
+        // The helper uses a separate database connection. Read the committed row
+        // through a fresh connection, not the assertion above’s per-handle cache.
+        let saved = crate::Database::init()
+            .unwrap()
+            .get_provider_by_id("fixture-codex", &crate::app_config::AppType::Codex)
             .unwrap()
             .unwrap();
         let saved_text = saved.settings_config["config"].as_str().unwrap();
@@ -878,7 +894,7 @@ mod tests {
 
         let db = crate::Database::init().expect("helper database");
         let row = db
-            .get_provider_by_id("editor-provider", "claude")
+            .get_provider_by_id("editor-provider", &crate::app_config::AppType::Claude)
             .expect("row query")
             .expect("saved row");
         assert_eq!(

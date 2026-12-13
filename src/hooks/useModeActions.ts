@@ -1,3 +1,4 @@
+import { LOCAL_MANAGEMENT_TARGET } from "@/lib/managementTarget";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
@@ -7,7 +8,7 @@ import type { ManagementTarget } from "@/lib/api/remote";
 import { providersApi } from "@/lib/api/providers";
 import { proxyApi } from "@/lib/api/proxy";
 import { proxyKeys } from "@/lib/query/proxy";
-import { LOCAL_MANAGEMENT_TARGET } from "@/lib/managementTarget";
+import { invalidateClaudeOfficialLoginCaches } from "@/lib/query/subscription";
 import type { AppMode } from "@/types/proxy";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 
@@ -17,6 +18,7 @@ const RESTART_TO_APPLY = new Set<AppId>([
   "gemini",
   "grokbuild",
   "claude-desktop",
+  "agy",
 ]);
 
 /** 进入 / 离开路由和聚合模式。两个方向都先在确认框里确认，出错由确认框就地显示。 */
@@ -65,15 +67,18 @@ export function useModeActions(
         await refresh();
         toast.success(
           mode === "route"
-            ? // Desktop 的模型列表也换成了路由那家的，要重启才看得到
+            ? // Desktop 的模型列表也换成了路由那家的，要重启才看得到；Antigravity 的网关
+              // 设置 CLI 和桌面版都只在启动时读
               t("mode.toast.enteredRoute", {
                 app: appName,
                 provider: routeName ?? "",
-              }) + (app === "claude-desktop" ? restartHint : "")
+              }) +
+                (app === "claude-desktop" || app === "agy" ? restartHint : "")
             : t(
                 app === "codex"
                   ? "mode.toast.enteredStack"
-                  : app === "claude-desktop"
+                  : // Antigravity 也只在启动时读模型列表
+                    app === "claude-desktop" || app === "agy"
                     ? "mode.toast.enteredStackDesktop"
                     : "mode.toast.enteredStackLive",
                 { app: appName },
@@ -108,6 +113,9 @@ export function useModeActions(
           await providersApi.switch(useProviderId, app, target);
         }
         await refresh();
+        if (app === "claude") {
+          await invalidateClaudeOfficialLoginCaches(queryClient);
+        }
         toast.success(
           [
             t("mode.toast.exited", { app: appName, provider: providerName }),
@@ -119,12 +127,15 @@ export function useModeActions(
         );
       } catch (error) {
         await refresh();
+        if (app === "claude") {
+          await invalidateClaudeOfficialLoginCaches(queryClient);
+        }
         throw error;
       } finally {
         setPending(false);
       }
     },
-    [app, appName, refresh, restartHint, t, target],
+    [app, appName, queryClient, refresh, restartHint, t],
   );
 
   return { enter, exitToDirect, pending, restartHint };

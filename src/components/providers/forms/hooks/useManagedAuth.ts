@@ -12,6 +12,7 @@ import {
 } from "@/lib/managementTarget";
 import type {
   ManagementTarget,
+  ManagedAuthAccount,
   ManagedAuthProvider,
   ManagedAuthStatus,
   ManagedAuthDeviceCodeResponse,
@@ -27,18 +28,36 @@ type LoginRequest = {
   loginMethod?: CodexLoginMethod;
 };
 
+export interface CompletedManagedLogin {
+  account: ManagedAuthAccount;
+  created: boolean;
+}
+
+export interface ManagedAuthOptions {
+  /** 登录完成、账号已收录（状态已刷新）后回调，参数是这次登上的账号 */
+  onLoginComplete?: (account: ManagedAuthAccount) => void;
+  /** 按版本隔离查询缓存时传入（前缀 `["managed-auth-status", authProvider]` 仍可整体失效） */
+  queryKeyScope?: string;
+}
+
 export function useManagedAuth(
   authProvider: ManagedAuthProvider,
   githubDomain?: string,
   target: ManagementTarget = LOCAL_MANAGEMENT_TARGET,
   loginMethod?: CodexLoginMethod,
+  options?: ManagedAuthOptions,
 ) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const targetKey = getManagementTargetKey(target);
   const queryKey = useMemo(
-    () => ["managed-auth-status", targetKey, authProvider],
-    [authProvider, targetKey],
+    () => [
+      "managed-auth-status",
+      targetKey,
+      authProvider,
+      ...(options?.queryKeyScope ? [options.queryKeyScope] : []),
+    ],
+    [authProvider, targetKey, options?.queryKeyScope],
   );
   const connectionGeneration = useTargetQueryIdentityReset(
     "all",
@@ -63,6 +82,10 @@ export function useManagedAuth(
   const [pollingState, setPollingState] = useState<PollingState>("idle");
   const [deviceCode, setDeviceCode] =
     useState<ManagedAuthDeviceCodeResponse | null>(null);
+  const [lastCompletedLogin, setLastCompletedLogin] =
+    useState<CompletedManagedLogin | null>(null);
+  const onLoginCompleteRef = useRef(options?.onLoginComplete);
+  onLoginCompleteRef.current = options?.onLoginComplete;
   const [error, setError] = useState<string | null>(null);
 
   const pollingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(
@@ -321,6 +344,10 @@ export function useManagedAuth(
             stopPolling();
             activeDeviceCodeRef.current = null;
             flowGenerationRef.current += 1;
+            const created = !(
+              queryClient.getQueryData<ManagedAuthStatus>(queryKey)?.accounts ??
+              []
+            ).some((a) => a.id === newAccount.id);
             const completionGeneration = flowGenerationRef.current;
             setPollingState("success");
             await refetchStatus();
@@ -331,6 +358,8 @@ export function useManagedAuth(
             ) {
               return;
             }
+            setLastCompletedLogin({ account: newAccount, created });
+            onLoginCompleteRef.current?.(newAccount);
             setPollingState("idle");
             setDeviceCode(null);
           }
@@ -471,14 +500,6 @@ export function useManagedAuth(
     },
     onSuccess: async (generation) => {
       if (!isCurrentGeneration(generation)) return;
-      if (target.type === "local" && authProvider === "agy_oauth") {
-        const running = await authApi.agyAccountIsRunning().catch(() => false);
-        if (running) {
-          toast.warning(t("authCenter.agy.switchedWhileRunning"));
-        } else {
-          toast.success(t("authCenter.agy.switched"));
-        }
-      }
       await refetchStatus();
       await queryClient.invalidateQueries({ queryKey });
     },
@@ -532,7 +553,7 @@ export function useManagedAuth(
     [beginLogin],
   );
 
-  const cancelAuth = useCallback(() => {
+  const cancelAuthAndWait = useCallback(() => {
     flowGenerationRef.current += 1;
     const previousDeviceCode = activeDeviceCodeRef.current;
     activeDeviceCodeRef.current = null;
@@ -541,8 +562,11 @@ export function useManagedAuth(
     setPollingState("idle");
     setDeviceCode(null);
     setError(null);
-    void queueBackendCancellation(previousDeviceCode);
+    return queueBackendCancellation(previousDeviceCode);
   }, [queueBackendCancellation, stopPolling]);
+  const cancelAuth = useCallback(() => {
+    void cancelAuthAndWait();
+  }, [cancelAuthAndWait]);
 
   const logout = useCallback(() => {
     logoutMutation.mutate();
@@ -590,6 +614,8 @@ export function useManagedAuth(
     canTargetedReauth,
     reauthAccount,
     retryAuth,
+    lastCompletedLogin,
+    cancelAuthAndWait,
     cancelAuth,
     logout,
     removeAccount,

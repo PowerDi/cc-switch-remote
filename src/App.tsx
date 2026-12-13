@@ -1,3 +1,11 @@
+import { isOfficialAccount } from "@/utils/providerCapabilities";
+import {
+  COPILOT_PROVIDER_ID_MAX,
+  normalizeCopilotProviderId,
+} from "@/config/copilotConfig";
+import { PluginsPage } from "@/components/plugins/PluginsPage";
+import { AutoUpdatePrompt } from "@/components/AutoUpdatePrompt";
+import { APP_IDS_WITH, appHas } from "@/config/appSpecs";
 import {
   useCallback,
   useEffect,
@@ -142,6 +150,7 @@ import { ManagementTargetSwitcher } from "@/components/remote/ManagementTargetSw
 import { RemoteSessionPasswordDialog } from "@/components/remote/RemoteSessionPasswordDialog";
 import {
   getManagementTargetKey,
+  isRemoteAppSupported,
   isRemoteSafeView,
 } from "@/lib/managementTarget";
 import { isRemotePasswordRequiredError } from "@/utils/errorUtils";
@@ -412,17 +421,14 @@ function App() {
   const visibleApps = useMemo<VisibleApps>(
     () =>
       activeRemoteProfile
-        ? {
-            ...DEFAULT_VISIBLE_APPS,
-            ...activeRemoteSettings?.visibleApps,
-            "claude-desktop": false,
-            agy: false,
-            kimi: false,
-            omp:
-              ompSupported &&
-              (activeRemoteSettings?.visibleApps?.omp ??
-                DEFAULT_VISIBLE_APPS.omp),
-          }
+        ? (Object.fromEntries(
+            APP_IDS.map((app) => [
+              app,
+              isRemoteAppSupported(app, ompSupported) &&
+                (activeRemoteSettings?.visibleApps?.[app] ??
+                  DEFAULT_VISIBLE_APPS[app]),
+            ]),
+          ) as VisibleApps)
         : { ...DEFAULT_VISIBLE_APPS, ...settingsData?.visibleApps },
     [
       activeRemoteProfile,
@@ -434,8 +440,7 @@ function App() {
 
   const promptApps = PROMPT_APP_IDS.filter(
     (app) =>
-      (!isRemoteTarget ||
-        (app !== "agy" && app !== "kimi" && (app !== "omp" || ompSupported))) &&
+      (!isRemoteTarget || isRemoteAppSupported(app, ompSupported)) &&
       (visibleApps[app] ||
         (app === "claude" && visibleApps["claude-desktop"]) ||
         app === promptsApp),
@@ -586,12 +591,7 @@ function App() {
     refetch,
     error: providerLoadError,
   } = useProvidersQuery(activeApp, {
-    enabled:
-      !isRemoteTarget ||
-      (activeApp !== "claude-desktop" &&
-        activeApp !== "agy" &&
-        activeApp !== "kimi" &&
-        (activeApp !== "omp" || ompSupported)),
+    enabled: !isRemoteTarget || isRemoteAppSupported(activeApp, ompSupported),
     isProxyRunning: currentAppUsesProxy && isProxyRunning,
     target: managementTarget,
   });
@@ -674,10 +674,13 @@ function App() {
   };
 
   // Kimi「添加」只写进 config.toml、不改默认模型；「切换」走 switchProvider
-  const handleAddKimiProvider = async (provider: Provider) => {
+  const handleAddNativeProvider = async (
+    provider: Provider,
+    app: "kimi" | "copilot" | "qoder",
+  ) => {
     if (isRemoteTarget) return;
     try {
-      await providersApi.addToLiveConfig(provider.id, "kimi");
+      await providersApi.addToLiveConfig(provider.id, app);
     } catch (error) {
       toast.error(
         t("notifications.addFailed", {
@@ -687,15 +690,21 @@ function App() {
       );
       return;
     } finally {
-      await queryClient.invalidateQueries({ queryKey: ["providers", "kimi"] });
+      await queryClient.invalidateQueries({ queryKey: ["providers", app] });
     }
+    await providersApi.updateTrayMenu().catch((error) => {
+      console.error(
+        "Failed to update tray menu after adding provider to config",
+        error,
+      );
+    });
     toast.success(
       t("notifications.addToConfigSuccess", { defaultValue: "已添加到配置" }),
       { closeButton: true },
     );
   };
 
-  const disableOmoMutation = useDisableCurrentOmo();
+  const disableOmoMutation = useDisableCurrentOmo(managementTarget);
   const handleDisableOmo = () => {
     disableOmoMutation.mutate(undefined, {
       onSuccess: () => {
@@ -712,7 +721,7 @@ function App() {
     });
   };
 
-  const disableOmoSlimMutation = useDisableCurrentOmoSlim();
+  const disableOmoSlimMutation = useDisableCurrentOmoSlim(managementTarget);
   const handleDisableOmoSlim = () => {
     disableOmoSlimMutation.mutate(undefined, {
       onSuccess: () => {
@@ -1536,7 +1545,11 @@ function App() {
         existingKeys,
       );
       duplicatedProvider.addToLive = false;
-    } else if (activeApp === "mcode" || activeApp === "kimi") {
+    } else if (
+      activeApp === "mcode" ||
+      activeApp === "dsh" ||
+      activeApp === "kimi"
+    ) {
       // The MCode list already includes its live custom nodes; the backend
       // rejects a key that MCode itself owns.
       duplicatedProvider.providerKey = generateUniqueProviderCopyKey(
@@ -1556,6 +1569,33 @@ function App() {
         );
         duplicatedProvider.addToLive = false;
       }
+    } else if (activeApp === "workbuddy") {
+      // WorkBuddy model IDs are unique across models.json, so a copy that kept
+      // the same models would collide; keep it out of the file until edited.
+      duplicatedProvider.providerKey = generateUniqueProviderCopyKey(
+        provider.id,
+        Object.keys(providers),
+      );
+      duplicatedProvider.addToLive = false;
+    } else if (activeApp === "agy") {
+      // Copy the launch profile without switching the global agy login.
+      duplicatedProvider.addToLive = false;
+    } else if (activeApp === "copilot") {
+      // 自带模型卡的 id 就是 providers.json 里的供应商名，副本另起一个；官方卡仍用随机 id。
+      // 副本都先不写进 providers.json（官方卡本来就不写）
+      if (!isOfficialAccount(activeApp, provider)) {
+        // 后端要求供应商名不超过 64 个字符：给「-copy-N」留出位置再截断
+        const base =
+          normalizeCopilotProviderId(provider.id).slice(
+            0,
+            COPILOT_PROVIDER_ID_MAX - "-copy-999".length,
+          ) || "copilot";
+        duplicatedProvider.providerKey = generateUniqueProviderCopyKey(
+          base,
+          Object.keys(providers),
+        );
+      }
+      duplicatedProvider.addToLive = false;
     }
 
     if (provider.sortIndex !== undefined) {
@@ -1861,6 +1901,8 @@ function App() {
   };
 
   const renderProviderList = () => {
+    if (isRemoteTarget && !isRemoteAppSupported(activeApp, ompSupported))
+      return null;
     // 模式行（直连 / 路由 / 聚合）本机与远端共用同一套 UI 与逻辑：远端经 helper 的
     // app-mode 命令读写那台主机的模式状态（旧 helper 没有该能力时面板自己给说明）。
     // 本机专属的部分仍然只在 local 传：启动接管失败提示、托盘驱动的「需要路由」请求。
@@ -1918,18 +1960,14 @@ function App() {
             onSwitch={(provider) =>
               void (isPiFamilyApp(activeApp)
                 ? handleEnablePiProvider(provider, activeApp)
-                : activeApp === "kimi"
-                  ? handleAddKimiProvider(provider)
+                : activeApp === "kimi" ||
+                    activeApp === "qoder" ||
+                    activeApp === "copilot"
+                  ? handleAddNativeProvider(provider, activeApp)
                   : switchProvider(provider))
             }
             onRemoveFromConfig={
-              activeApp === "opencode" ||
-              activeApp === "openclaw" ||
-              activeApp === "hermes" ||
-              activeApp === "pi" ||
-              activeApp === "mcode" ||
-              activeApp === "kimi" ||
-              activeApp === "omp"
+              appHas(activeApp, "additive")
                 ? (provider) => setConfirmAction({ provider, action: "remove" })
                 : undefined
             }
@@ -1940,7 +1978,9 @@ function App() {
               activeApp === "opencode" ? handleDisableOmoSlim : undefined
             }
             onSetAsDefault={
-              activeApp === "openclaw" || activeApp === "opencode"
+              activeApp === "openclaw" ||
+              activeApp === "opencode" ||
+              activeApp === "qoder"
                 ? (provider, modelId) =>
                     void setAsDefaultModel(provider, modelId)
                 : activeApp === "hermes" || activeApp === "kimi"
@@ -2126,11 +2166,22 @@ function App() {
             target={managementTarget}
           />
         );
+      case "plugins":
+        return isRemoteTarget ? null : (
+          <PluginsPage
+            apps={APP_IDS_WITH.plugins.filter((app) => visibleApps[app])}
+            initialApp={appHas(activeApp, "plugins") ? activeApp : "claude"}
+          />
+        );
       case "prompts":
         return (
           <div id="main-content" className="flex min-h-0 flex-1 flex-col">
             <PromptPanel
-              appId={promptsApp}
+              appId={
+                promptApps.includes(promptsApp)
+                  ? promptsApp
+                  : (promptApps[0] ?? "claude")
+              }
               apps={promptApps}
               onAppChange={setPromptsApp}
               onInteractionBlockedChange={setPromptManagementBusy}
@@ -2279,6 +2330,7 @@ function App() {
         </main>
       </div>
 
+      {!isRemoteTarget && <AutoUpdatePrompt />}
       <AddProviderDialog
         open={isAddOpen}
         onOpenChange={setIsAddOpen}

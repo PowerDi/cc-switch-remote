@@ -1,3 +1,5 @@
+import { isCopilotByok } from "@/config/copilotConfig";
+import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
 import React, { useState } from "react";
 import { Play, Wand2, Eye, EyeOff, Save, ExternalLink } from "lucide-react";
 import { toast } from "@/lib/toast";
@@ -25,7 +27,7 @@ import {
 import {
   extractCodexBaseUrl,
   extractCodexExperimentalBearerToken,
-} from "@/utils/providerConfigUtils";
+} from "@/utils/codexConfigUtils";
 import { parseGrokBuildConfig } from "@/utils/grokBuildConfig";
 import JsonEditor from "./JsonEditor";
 import * as prettier from "prettier/standalone";
@@ -47,8 +49,10 @@ import {
   CODING_PLAN_PROVIDERS,
   detectCodingPlanProvider,
 } from "@/config/codingPlanProviders";
+import { detectBalanceProvider } from "@/config/balanceProviders";
 import { formatUsageDataSummary } from "@/utils/usageDisplay";
 import { shouldPersistUsageConfirmation } from "@/utils/usageScriptTarget";
+import { appHas } from "@/config/appSpecs";
 
 /**
  * 火山引擎账号级 AccessKey 的密钥管理页（IAM）。
@@ -193,28 +197,8 @@ const TEMPLATE_NAME_KEYS: Record<string, string> = {
     "usageScript.templateOfficialSubscription",
 };
 
-/** 官方余额查询供应商检测 */
-const BALANCE_PROVIDERS = [
-  { id: "deepseek", label: "DeepSeek", pattern: /api\.deepseek\.com/i },
-  { id: "stepfun", label: "StepFun", pattern: /api\.stepfun\.(ai|com)/i },
-  {
-    id: "siliconflow",
-    label: "SiliconFlow",
-    pattern: /api\.siliconflow\.(cn|com)/i,
-  },
-  { id: "openrouter", label: "OpenRouter", pattern: /openrouter\.ai/i },
-  { id: "novita", label: "Novita AI", pattern: /api\.novita\.ai/i },
-] as const;
-
-/** 根据 Base URL 自动检测余额查询供应商 */
-function detectBalanceProvider(baseUrl: string | undefined): boolean {
-  if (!baseUrl) return false;
-  return BALANCE_PROVIDERS.some((bp) => bp.pattern.test(baseUrl));
-}
-
 function isOfficialSubscriptionProvider(provider: Provider, appId: AppId) {
-  if (!["claude", "codex", "gemini", "grokbuild", "agy"].includes(appId))
-    return false;
+  if (!appHas(appId, "officialSubscription")) return false;
   if (provider.category === "official") return true;
 
   const config = provider.settingsConfig as Record<string, any>;
@@ -341,7 +325,14 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             apiKey: (config as any).api_key,
             baseUrl: (config as any).base_url,
           };
-        } else if (appId === "pi" || appId === "omp") {
+        } else if (appId === "kimi") {
+          // Kimi Code: 凭据在 provider.{base_url, api_key}（snake_case，对应 config.toml）
+          const kimiProvider = (config as any).provider || {};
+          return {
+            apiKey: kimiProvider.api_key,
+            baseUrl: kimiProvider.base_url,
+          };
+        } else if (appHas(appId, "piFamily")) {
           // Pi / Oh My Pi: provider values are camelCase; a model may override baseUrl.
           const root = config as any;
           const firstModel = Array.isArray(root.models)
@@ -351,14 +342,44 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             apiKey: root.apiKey,
             baseUrl: firstModel?.baseUrl || root.baseUrl,
           };
-        } else if (appId === "openclaw") {
-          // OpenClaw: settingsConfig 顶层扁平（camelCase，对应 openclaw.json）
+        } else if (appId === "workbuddy") {
+          // WorkBuddy models.json: shared url / apiKey, or the first model's overrides.
+          // url is the full chat/completions endpoint, same trim as the backend resolver.
+          const root = config as any;
+          const firstModel = Array.isArray(root.models)
+            ? root.models[0]
+            : undefined;
+          const url: string | undefined = root.url || firstModel?.url;
+          return {
+            apiKey: root.apiKey || firstModel?.apiKey,
+            baseUrl: url
+              ?.replace(/\/+$/, "")
+              .replace(/\/chat\/completions$/, ""),
+          };
+        } else if (appId === "codebuddy") {
+          // CodeBuddy models.json entry: url is the full chat/completions endpoint,
+          // same trim as the backend resolver.
+          const root = config as any;
+          const url: string | undefined = root.url;
+          return {
+            apiKey: root.apiKey,
+            baseUrl: url
+              ?.replace(/\/+$/, "")
+              .replace(/\/chat\/completions$/, ""),
+          };
+        } else if (appId === "openclaw" || appId === "qoder") {
+          // OpenClaw / Qoder: settingsConfig 顶层扁平（camelCase，对应 openclaw.json / Qoder settings.json）
           return {
             apiKey: (config as any).apiKey,
             baseUrl: (config as any).baseUrl,
           };
-        } else if (appId === "opencode") {
-          // OpenCode (OMO): 凭据嵌在 options.{baseURL, apiKey}（SDK options 对象）
+        } else if (
+          appId === "opencode" ||
+          appId === "dsh" ||
+          appId === "mcode" ||
+          appId === "zcode"
+        ) {
+          // OpenCode / DeepSeek Harness / MiniMax Code / ZCode: 凭据嵌在 options.{baseURL, apiKey}。
           const options = (config as any).options || {};
           return {
             apiKey: options.apiKey,
@@ -378,20 +399,61 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
   };
 
   const providerCredentials = getProviderCredentials();
+  const balanceProvider = detectBalanceProvider(providerCredentials.baseUrl);
+  const isBoundCodexOfficial =
+    resolveCodexOfficialIdentity(appId, provider) === "managed_account";
   const isOfficialSubscription = isOfficialSubscriptionProvider(
     provider,
     appId,
   );
+  // Copilot CLI 官方卡：只有 Copilot Premium 额度一种查询；没设置过时，绑了授权中心账号的卡
+  // 默认打开（和卡片上的显示一致）。
+  const isCopilotCliOfficial =
+    appId === "copilot" && !isCopilotByok(provider.settingsConfig);
+  const copilotBoundAccountId = resolveManagedAccountId(
+    provider.meta,
+    PROVIDER_TYPES.GITHUB_COPILOT,
+  );
+  // 绑了授权中心账号的 Claude 官方卡：额度按这个号查（同 ProviderCard 的 claudeBoundAccountId）
+  const claudeBoundAccountId =
+    appId === "claude" && isOfficialSubscription
+      ? resolveManagedAccountId(provider.meta, "claude_official")?.trim() ||
+        null
+      : null;
+  // 绑了授权中心 xAI 账号的 Grok 官方卡：额度按这个号查（同 ProviderCard 的 grokBoundAccountId）
+  const grokBoundAccountId =
+    appId === "grokbuild" && isOfficialSubscription
+      ? resolveManagedAccountId(
+          provider.meta,
+          PROVIDER_TYPES.XAI_OAUTH,
+        )?.trim() || null
+      : null;
+  // 绑了账号的官方卡没保存过开关时默认开（卡片和托盘同一规则）；Antigravity 官方卡
+  // 不论绑没绑号都默认开
+  const defaultsToEnabled =
+    isBoundCodexOfficial ||
+    Boolean(claudeBoundAccountId) ||
+    Boolean(grokBoundAccountId) ||
+    (appId === "agy" && isOfficialSubscription);
 
   const [script, setScript] = useState<UsageScript>(() => {
     const savedScript = provider.meta?.usage_script;
+    if (isCopilotCliOfficial) {
+      return createUsageScript({
+        ...(savedScript ? createUsageScript(savedScript) : {}),
+        templateType: TEMPLATE_TYPES.GITHUB_COPILOT,
+        enabled: savedScript?.enabled ?? Boolean(copilotBoundAccountId),
+      });
+    }
     if (savedScript) {
       const normalizedScript = createUsageScript(savedScript);
       if (
         isOfficialSubscription &&
         normalizedScript.templateType !== TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION
       ) {
-        return createUsageScript();
+        return createUsageScript({
+          enabled: defaultsToEnabled ? normalizedScript.enabled : false,
+        });
       }
       // 已有配置：如果是 coding_plan 但没有 codingPlanProvider，自动检测填充
       if (
@@ -417,7 +479,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     }
 
     if (isOfficialSubscription) {
-      return createUsageScript();
+      return createUsageScript({ enabled: defaultsToEnabled });
     }
 
     return createUsageScript({
@@ -486,7 +548,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     () => {
       const existingScript = provider.meta?.usage_script;
       // Copilot 供应商默认使用 Copilot 模板
-      if (provider.meta?.providerType === PROVIDER_TYPES.GITHUB_COPILOT) {
+      if (
+        isCopilotCliOfficial ||
+        provider.meta?.providerType === PROVIDER_TYPES.GITHUB_COPILOT
+      ) {
         return TEMPLATE_TYPES.GITHUB_COPILOT;
       }
       // 优先使用保存的 templateType
@@ -497,7 +562,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       ) {
         return existingScript.templateType as string;
       }
-      // 官方 CLI/OAuth 供应商默认使用官方订阅额度模板，但开关默认关闭
+      // 官方 CLI/OAuth 供应商默认使用官方订阅额度模板；开关默认关，绑了账号的默认开
       if (isOfficialSubscription) {
         return TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION;
       }
@@ -700,6 +765,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           // 将结果转换为 UsageResult 格式更新缓存
           const usageData = quota.tiers.map((tier) => ({
             planName: tier.name,
+            extra: tier.resetsAt ?? undefined,
+            paceWindow: tier.paceWindow,
             remaining: 100 - tier.utilization,
             total: 100,
             used: tier.utilization,
@@ -994,6 +1061,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               {Object.keys(PRESET_TEMPLATES)
                 .filter((name) => {
                   const isCopilotProvider =
+                    isCopilotCliOfficial ||
                     provider.meta?.providerType === "github_copilot";
                   // Copilot 供应商只显示 copilot 模板
                   if (isCopilotProvider) {
@@ -1113,16 +1181,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                   {t("usageScript.balanceHint")}
                 </p>
                 <div className="flex gap-2 flex-wrap">
-                  {BALANCE_PROVIDERS.filter((bp) =>
-                    bp.pattern.test(providerCredentials.baseUrl || ""),
-                  ).map((bp) => (
-                    <span
-                      key={bp.id}
-                      className="inline-flex items-center px-2.5 py-1 rounded-md bg-primary/10 text-primary text-xs font-medium"
-                    >
-                      {bp.label}
+                  {balanceProvider && (
+                    <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-primary/10 text-primary text-xs font-medium">
+                      {balanceProvider.label}
                     </span>
-                  ))}
+                  )}
                 </div>
               </div>
             )}
@@ -1350,7 +1413,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                             onChange={(e) =>
                               setScript({ ...script, baseUrl: e.target.value })
                             }
-                            placeholder="https://api.zenmux.com/v1/..."
+                            placeholder="https://zenmux.ai/api/v1/..."
                             autoComplete="off"
                             className="border-white/10"
                           />

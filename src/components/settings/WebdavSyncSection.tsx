@@ -9,6 +9,7 @@ import {
   Check,
   Info,
   AlertTriangle,
+  Trash2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -96,6 +97,19 @@ function detectPreset(url: string): string {
   return "custom";
 }
 
+/** Match an S3 endpoint to one of the preset providers, or "custom". */
+function detectS3Preset(endpoint?: string | null): string {
+  const value = endpoint?.trim().toLowerCase() ?? "";
+  // No endpoint means the AWS default endpoint is in use.
+  if (!value) return "aws-s3";
+  if (value.includes(".r2.cloudflarestorage.com")) return "s3-r2";
+  if (value.includes(".aliyuncs.com")) return "s3-oss";
+  if (value.includes(".myqcloud.com")) return "s3-cos";
+  if (value.includes(".myhuaweicloud.com")) return "s3-obs";
+  if (value.includes("amazonaws.com")) return "aws-s3";
+  return "s3-custom";
+}
+
 // ─── S3 service presets ──────────────────────────────────────
 
 interface S3Preset {
@@ -151,6 +165,14 @@ const S3_PRESETS: S3Preset[] = [
   },
 ];
 
+/** Restore the saved preset, ignoring ids this build does not know. */
+function resolveS3Preset(config?: S3SyncSettings): string {
+  const saved = config?.preset;
+  return saved && S3_PRESETS.some((preset) => preset.id === saved)
+    ? saved
+    : detectS3Preset(config?.endpoint);
+}
+
 /** Format an RFC 3339 date string for display; falls back to raw string. */
 function formatDate(rfc3339: string): string {
   const d = new Date(rfc3339);
@@ -183,7 +205,8 @@ type ActionState =
   | "saving"
   | "uploading"
   | "downloading"
-  | "fetching_remote";
+  | "fetching_remote"
+  | "clearing";
 
 type SyncType = "webdav" | "s3";
 
@@ -315,10 +338,14 @@ export function WebdavSyncSection({
     remoteRoot: config?.remoteRoot ?? "cc-switch-sync",
     profile: config?.profile ?? "default",
     autoSync: config?.autoSync ?? false,
+    encryptionKey: config?.encryptionKey ?? "",
   }));
 
   // ─── S3 form state ─────────────────────────────────────────
-  const [s3Preset, setS3Preset] = useState("aws-s3");
+  // Keep the saved preset id so an explicit choice (MinIO, whose endpoint cannot
+  // be inferred) survives reopening the page; fall back to the endpoint for
+  // configs saved before the preset was persisted (#6663).
+  const [s3Preset, setS3Preset] = useState(() => resolveS3Preset(s3Config));
   const [s3Region, setS3Region] = useState(s3Config?.region ?? "");
   const [s3Bucket, setS3Bucket] = useState(s3Config?.bucket ?? "");
   const [s3AccessKeyId, setS3AccessKeyId] = useState(
@@ -333,6 +360,9 @@ export function WebdavSyncSection({
   );
   const [s3Profile, setS3Profile] = useState(s3Config?.profile ?? "default");
   const [s3AutoSync, setS3AutoSync] = useState(s3Config?.autoSync ?? false);
+  const [s3EncryptionKey, setS3EncryptionKey] = useState(
+    s3Config?.encryptionKey ?? "",
+  );
   const [s3Enabled, setS3Enabled] = useState(s3Config?.enabled ?? false);
   const [s3SecretTouched, setS3SecretTouched] = useState(false);
   const [s3Dirty, setS3Dirty] = useState(false);
@@ -345,6 +375,8 @@ export function WebdavSyncSection({
   const [s3RemoteInfo, setS3RemoteInfo] = useState<RemoteSnapshotInfo | null>(
     null,
   );
+  const [s3ConfirmPlaintextOverwrite, setS3ConfirmPlaintextOverwrite] =
+    useState(false);
 
   const activeS3Preset = S3_PRESETS.find((p) => p.id === s3Preset);
 
@@ -362,18 +394,28 @@ export function WebdavSyncSection({
     useState<RestorePreflightReport | null>(null);
   const [s3RestorePreflightReport, setS3RestorePreflightReport] =
     useState<RestorePreflightReport | null>(null);
+  const [confirmPlaintextOverwrite, setConfirmPlaintextOverwrite] =
+    useState(false);
   const [showAutoSyncConfirm, setShowAutoSyncConfirm] = useState(false);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  // Set while a cleared config is still on its way down from the parent, so
+  // the sync effect below does not refill the form from the stale `config`.
+  const awaitingClearedConfigRef = useRef(false);
+  const [showS3ClearConfirm, setShowS3ClearConfirm] = useState(false);
+  const awaitingClearedS3ConfigRef = useRef(false);
 
   const closeDialog = useCallback(() => {
     setDialogType(null);
     setRemoteInfo(null);
     setRestorePreflightReport(null);
+    setConfirmPlaintextOverwrite(false);
   }, []);
 
   const closeS3Dialog = useCallback(() => {
     setS3DialogType(null);
     setS3RemoteInfo(null);
     setS3RestorePreflightReport(null);
+    setS3ConfirmPlaintextOverwrite(false);
   }, []);
 
   // Cleanup justSaved timer on unmount
@@ -387,7 +429,11 @@ export function WebdavSyncSection({
 
   // Sync form when config is loaded/updated from backend, but not while user is editing
   useEffect(() => {
-    if (!config || dirty) return;
+    if (!config) {
+      awaitingClearedConfigRef.current = false;
+      return;
+    }
+    if (dirty || awaitingClearedConfigRef.current) return;
     setForm(() => {
       const nextBaseUrl = config.baseUrl ?? "";
       const nextUsername = config.username ?? "";
@@ -417,6 +463,7 @@ export function WebdavSyncSection({
         remoteRoot: nextRemoteRoot,
         profile: nextProfile,
         autoSync: config.autoSync ?? false,
+        encryptionKey: config.encryptionKey ?? "",
       };
     });
     setPasswordTouched(false);
@@ -425,15 +472,21 @@ export function WebdavSyncSection({
 
   // Sync S3 form when s3Config is loaded/updated from backend
   useEffect(() => {
-    if (!s3Config || s3Dirty) return;
+    if (!s3Config) {
+      awaitingClearedS3ConfigRef.current = false;
+      return;
+    }
+    if (s3Dirty || awaitingClearedS3ConfigRef.current) return;
     setS3Region(s3Config.region ?? "");
     setS3Bucket(s3Config.bucket ?? "");
     setS3AccessKeyId(s3Config.accessKeyId ?? "");
     setS3SecretAccessKey(s3Config.secretAccessKey ?? "");
     setS3Endpoint(s3Config.endpoint ?? "");
+    setS3Preset(resolveS3Preset(s3Config));
     setS3RemoteRoot(s3Config.remoteRoot ?? "cc-switch-sync");
     setS3Profile(s3Config.profile ?? "default");
     setS3AutoSync(s3Config.autoSync ?? false);
+    setS3EncryptionKey(s3Config.encryptionKey ?? "");
     setS3Enabled(s3Config.enabled ?? false);
     setS3SecretTouched(false);
   }, [s3Config, s3Dirty]);
@@ -515,6 +568,7 @@ export function WebdavSyncSection({
       remoteRoot: form.remoteRoot.trim() || "cc-switch-sync",
       profile: form.profile.trim() || "default",
       autoSync: form.autoSync,
+      encryptionKey: form.encryptionKey,
     };
   }, [form, passwordTouched]);
 
@@ -552,6 +606,7 @@ export function WebdavSyncSection({
       return;
     }
     setActionState("saving");
+    awaitingClearedConfigRef.current = false;
     pendingPasswordPreservationRef.current = form.password
       ? {
           key: buildPasswordPreservationKey(settings),
@@ -601,6 +656,40 @@ export function WebdavSyncSection({
     }
   }, [buildSettings, form.password, passwordTouched, queryClient, target, t]);
 
+  /** Forget the saved WebDAV config on this device; remote data is kept. */
+  const handleClearConfirm = useCallback(async () => {
+    setShowClearConfirm(false);
+    setActionState("clearing");
+    try {
+      await settingsApi.webdavSyncClearSettings();
+      awaitingClearedConfigRef.current = true;
+      pendingPasswordPreservationRef.current = null;
+      setForm({
+        baseUrl: "",
+        username: "",
+        password: "",
+        remoteRoot: "cc-switch-sync",
+        profile: "default",
+        autoSync: false,
+        encryptionKey: "",
+      });
+      setPresetId(detectPreset(""));
+      setDirty(false);
+      setPasswordTouched(false);
+      setJustSaved(false);
+      await queryClient.invalidateQueries();
+      toast.success(t("settings.webdavSync.clearSuccess"));
+    } catch (error) {
+      toast.error(
+        t("settings.webdavSync.clearFailed", {
+          error: (error as Error)?.message ?? String(error),
+        }),
+      );
+    } finally {
+      setActionState("idle");
+    }
+  }, [queryClient, t]);
+
   /** Fetch remote info, then open upload confirmation dialog. */
   const handleUploadClick = useCallback(async () => {
     if (dirty) {
@@ -613,8 +702,28 @@ export function WebdavSyncSection({
       if ("empty" in info) {
         setRemoteInfo(null);
       } else {
+        if (info.layout !== "legacy") {
+          if (
+            info.encryptionStatus === "key_mismatch" ||
+            (target?.type === "remote" &&
+              info.encryptionStatus === "missing_key")
+          ) {
+            toast.error(t("settings.webdavSync.encryptionKeyMismatch"));
+            setActionState("idle");
+            return;
+          }
+          if (
+            info.encryptionStatus === "unsupported_version" ||
+            info.encryptionStatus === "malformed"
+          ) {
+            toast.error(t("settings.webdavSync.encryptionUnsupported"));
+            setActionState("idle");
+            return;
+          }
+        }
         setRemoteInfo(info);
       }
+      setConfirmPlaintextOverwrite(false);
       setDialogType("upload");
     } catch {
       setRemoteInfo(null);
@@ -631,10 +740,14 @@ export function WebdavSyncSection({
       toast.error(t("settings.webdavSync.unsavedChanges"));
       return;
     }
+    const allowPlaintext =
+      remoteInfo?.layout !== "legacy" &&
+      remoteInfo?.encryptionStatus === "missing_key" &&
+      confirmPlaintextOverwrite;
     closeDialog();
     setActionState("uploading");
     try {
-      await settingsApi.webdavSyncUpload(target);
+      await settingsApi.webdavSyncUpload(target, allowPlaintext);
       toast.success(t("settings.webdavSync.uploadSuccess"));
       await queryClient.invalidateQueries();
     } catch (error) {
@@ -646,7 +759,15 @@ export function WebdavSyncSection({
     } finally {
       setActionState("idle");
     }
-  }, [closeDialog, dirty, queryClient, target, t]);
+  }, [
+    closeDialog,
+    confirmPlaintextOverwrite,
+    remoteInfo,
+    dirty,
+    queryClient,
+    target,
+    t,
+  ]);
 
   /** Fetch remote info, then open download confirmation dialog. */
   const handleDownloadClick = useCallback(async () => {
@@ -670,6 +791,21 @@ export function WebdavSyncSection({
               t("common.unknown"),
           }),
         );
+        return;
+      }
+      if (info.encryptionStatus === "missing_key") {
+        toast.error(t("settings.webdavSync.encryptionMissingKey"));
+        return;
+      }
+      if (info.encryptionStatus === "key_mismatch") {
+        toast.error(t("settings.webdavSync.encryptionKeyMismatch"));
+        return;
+      }
+      if (
+        info.encryptionStatus === "unsupported_version" ||
+        info.encryptionStatus === "malformed"
+      ) {
+        toast.error(t("settings.webdavSync.encryptionUnsupported"));
         return;
       }
       setRemoteInfo(info);
@@ -714,7 +850,15 @@ export function WebdavSyncSection({
         setActionState("idle");
       }
     },
-    [closeDialog, dirty, queryClient, target, t],
+    [
+      closeDialog,
+      confirmPlaintextOverwrite,
+      remoteInfo,
+      dirty,
+      queryClient,
+      target,
+      t,
+    ],
   );
 
   // ─── S3 helpers ────────────────────────────────────────────
@@ -747,6 +891,8 @@ export function WebdavSyncSection({
       endpoint: s3Endpoint.trim() || undefined,
       remoteRoot: s3RemoteRoot.trim() || "cc-switch-sync",
       profile: s3Profile.trim() || "default",
+      preset: s3Preset,
+      encryptionKey: s3EncryptionKey,
     };
   }, [
     s3Enabled,
@@ -758,6 +904,8 @@ export function WebdavSyncSection({
     s3Endpoint,
     s3RemoteRoot,
     s3Profile,
+    s3Preset,
+    s3EncryptionKey,
   ]);
 
   // ─── S3 Handlers ──────────────────────────────────────────
@@ -790,6 +938,7 @@ export function WebdavSyncSection({
       return;
     }
     setS3ActionState("saving");
+    awaitingClearedS3ConfigRef.current = false;
     try {
       await settingsApi.s3SyncSaveSettings(s3Settings, s3SecretTouched, target);
       setS3Dirty(false);
@@ -828,6 +977,40 @@ export function WebdavSyncSection({
     }
   }, [buildS3Settings, s3SecretTouched, queryClient, target, t]);
 
+  /** Forget the saved S3 config on this device; remote data is kept. */
+  const handleS3ClearConfirm = useCallback(async () => {
+    setShowS3ClearConfirm(false);
+    setS3ActionState("clearing");
+    try {
+      await settingsApi.s3SyncClearSettings();
+      awaitingClearedS3ConfigRef.current = true;
+      setS3Preset("aws-s3");
+      setS3Region("");
+      setS3Bucket("");
+      setS3AccessKeyId("");
+      setS3SecretAccessKey("");
+      setS3Endpoint("");
+      setS3RemoteRoot("cc-switch-sync");
+      setS3Profile("default");
+      setS3AutoSync(false);
+      setS3EncryptionKey("");
+      setS3Enabled(false);
+      setS3Dirty(false);
+      setS3SecretTouched(false);
+      setS3JustSaved(false);
+      await queryClient.invalidateQueries();
+      toast.success(t("settings.s3Sync.clearSuccess"));
+    } catch (error) {
+      toast.error(
+        t("settings.s3Sync.clearFailed", {
+          error: (error as Error)?.message ?? String(error),
+        }),
+      );
+    } finally {
+      setS3ActionState("idle");
+    }
+  }, [queryClient, t]);
+
   const handleS3UploadClick = useCallback(async () => {
     if (s3Dirty) {
       toast.error(t("settings.s3Sync.unsavedChanges"));
@@ -839,8 +1022,25 @@ export function WebdavSyncSection({
       if ("empty" in info) {
         setS3RemoteInfo(null);
       } else {
+        if (
+          info.encryptionStatus === "key_mismatch" ||
+          (target?.type === "remote" && info.encryptionStatus === "missing_key")
+        ) {
+          toast.error(t("settings.webdavSync.encryptionKeyMismatch"));
+          setS3ActionState("idle");
+          return;
+        }
+        if (
+          info.encryptionStatus === "unsupported_version" ||
+          info.encryptionStatus === "malformed"
+        ) {
+          toast.error(t("settings.webdavSync.encryptionUnsupported"));
+          setS3ActionState("idle");
+          return;
+        }
         setS3RemoteInfo(info);
       }
+      setS3ConfirmPlaintextOverwrite(false);
       setS3DialogType("upload");
     } catch {
       setS3RemoteInfo(null);
@@ -856,10 +1056,13 @@ export function WebdavSyncSection({
       toast.error(t("settings.s3Sync.unsavedChanges"));
       return;
     }
+    const allowPlaintext =
+      s3RemoteInfo?.encryptionStatus === "missing_key" &&
+      s3ConfirmPlaintextOverwrite;
     closeS3Dialog();
     setS3ActionState("uploading");
     try {
-      await settingsApi.s3SyncUpload(target);
+      await settingsApi.s3SyncUpload(target, allowPlaintext);
       toast.success(t("settings.s3Sync.uploadSuccess"));
       await queryClient.invalidateQueries();
     } catch (error) {
@@ -871,7 +1074,15 @@ export function WebdavSyncSection({
     } finally {
       setS3ActionState("idle");
     }
-  }, [closeS3Dialog, s3Dirty, queryClient, target, t]);
+  }, [
+    closeS3Dialog,
+    s3ConfirmPlaintextOverwrite,
+    s3RemoteInfo,
+    s3Dirty,
+    queryClient,
+    target,
+    t,
+  ]);
 
   const handleS3DownloadClick = useCallback(async () => {
     if (s3Dirty) {
@@ -891,6 +1102,21 @@ export function WebdavSyncSection({
             version: info.version,
           }),
         );
+        return;
+      }
+      if (info.encryptionStatus === "missing_key") {
+        toast.error(t("settings.webdavSync.encryptionMissingKey"));
+        return;
+      }
+      if (info.encryptionStatus === "key_mismatch") {
+        toast.error(t("settings.webdavSync.encryptionKeyMismatch"));
+        return;
+      }
+      if (
+        info.encryptionStatus === "unsupported_version" ||
+        info.encryptionStatus === "malformed"
+      ) {
+        toast.error(t("settings.webdavSync.encryptionUnsupported"));
         return;
       }
       setS3RemoteInfo(info);
@@ -934,7 +1160,15 @@ export function WebdavSyncSection({
         setS3ActionState("idle");
       }
     },
-    [closeS3Dialog, s3Dirty, queryClient, target, t],
+    [
+      closeS3Dialog,
+      s3ConfirmPlaintextOverwrite,
+      s3RemoteInfo,
+      s3Dirty,
+      queryClient,
+      target,
+      t,
+    ],
   );
 
   // ─── Sync type switching with mutual exclusion ─────────────
@@ -965,7 +1199,8 @@ export function WebdavSyncSection({
     closeDialog();
     try {
       if (pendingSyncType === "s3") {
-        // Disable WebDAV
+        // Disable WebDAV (keep the saved encryption key so re-enabling
+        // doesn't silently drop it)
         const disabledWebdav: WebDavSyncSettings = {
           ...config,
           enabled: false,
@@ -1024,6 +1259,14 @@ export function WebdavSyncSection({
     remoteInfo?.dbCompatVersion,
   );
   const remoteIsLegacy = remoteInfo?.layout === "legacy";
+  const remoteRequiresPlaintextConfirm = Boolean(
+    remoteInfo &&
+      !remoteIsLegacy &&
+      remoteInfo.encryptionStatus === "missing_key",
+  );
+  const s3RemoteRequiresPlaintextConfirm = Boolean(
+    s3RemoteInfo && s3RemoteInfo.encryptionStatus === "missing_key",
+  );
 
   const s3LastSyncAt = s3Config?.status?.lastSyncAt;
   const s3LastSyncDisplay = s3LastSyncAt
@@ -1174,6 +1417,29 @@ export function WebdavSyncSection({
               />
             </div>
 
+            {/* Cloud Data Encryption Key */}
+            {target?.type !== "remote" && (
+              <div className="flex items-center gap-4">
+                <label className="w-40 text-xs font-medium text-fg-1 shrink-0">
+                  {t("settings.webdavSync.encryptionKey")}
+                  <span className="block text-badge font-normal text-fg-2">
+                    {t("settings.webdavSync.encryptionKeyHint")}
+                  </span>
+                </label>
+                <Input
+                  type="password"
+                  value={form.encryptionKey}
+                  onChange={(e) => updateField("encryptionKey", e.target.value)}
+                  placeholder={t(
+                    "settings.webdavSync.encryptionKeyPlaceholder",
+                  )}
+                  className="text-xs flex-1"
+                  autoComplete="off"
+                  disabled={isLoading}
+                />
+              </div>
+            )}
+
             <div className="flex items-start gap-4">
               <label className="w-40 text-xs font-medium text-fg-1 shrink-0">
                 {t("settings.webdavSync.autoSync")}
@@ -1199,7 +1465,7 @@ export function WebdavSyncSection({
             </p>
           )}
           {showAutoSyncError && (
-            <div className="rounded-lg border border-transparent bg-danger-soft px-3 py-2 text-xs text-danger-text">
+            <div className="selectable rounded-lg border border-transparent bg-danger-soft px-3 py-2 text-xs text-danger-text">
               <p className="font-medium">
                 {t("settings.webdavSync.autoSyncLastErrorTitle")}
               </p>
@@ -1234,6 +1500,19 @@ export function WebdavSyncSection({
               activeLabel={t("settings.webdavSync.saving")}
               idleLabel={t("settings.webdavSync.save")}
             />
+            {hasSavedConfig && (
+              <ActionButton
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowClearConfirm(true)}
+                actionState={actionState}
+                targetState="clearing"
+                icon={Trash2}
+                activeLabel={t("settings.webdavSync.clearing")}
+                idleLabel={t("settings.webdavSync.clear")}
+              />
+            )}
 
             {/* Save status indicator */}
             {dirty && (
@@ -1454,6 +1733,32 @@ export function WebdavSyncSection({
               />
             </div>
 
+            {/* Cloud Data Encryption Key */}
+            {target?.type !== "remote" && (
+              <div className="flex items-center gap-4">
+                <label className="w-40 text-xs font-medium text-fg-1 shrink-0">
+                  {t("settings.webdavSync.encryptionKey")}
+                  <span className="block text-badge font-normal text-fg-2">
+                    {t("settings.webdavSync.encryptionKeyHint")}
+                  </span>
+                </label>
+                <Input
+                  type="password"
+                  value={s3EncryptionKey}
+                  onChange={(e) => {
+                    setS3EncryptionKey(e.target.value);
+                    markS3Dirty();
+                  }}
+                  placeholder={t(
+                    "settings.webdavSync.encryptionKeyPlaceholder",
+                  )}
+                  className="text-xs flex-1"
+                  autoComplete="off"
+                  disabled={isS3Loading}
+                />
+              </div>
+            )}
+
             {/* Auto Sync toggle */}
             <div className="flex items-start gap-4">
               <label className="w-40 text-xs font-medium text-fg-1 shrink-0">
@@ -1504,7 +1809,7 @@ export function WebdavSyncSection({
             </p>
           )}
           {s3ShowAutoSyncError && (
-            <div className="rounded-lg border border-transparent bg-danger-soft px-3 py-2 text-xs text-danger-text">
+            <div className="selectable rounded-lg border border-transparent bg-danger-soft px-3 py-2 text-xs text-danger-text">
               <p className="font-medium">
                 {t("settings.s3Sync.autoSyncLastErrorTitle")}
               </p>
@@ -1541,6 +1846,19 @@ export function WebdavSyncSection({
               activeLabel={t("settings.s3Sync.saving")}
               idleLabel={t("settings.s3Sync.save")}
             />
+            {hasS3SavedConfig && (
+              <ActionButton
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowS3ClearConfirm(true)}
+                actionState={s3ActionState}
+                targetState="clearing"
+                icon={Trash2}
+                activeLabel={t("settings.s3Sync.clearing")}
+                idleLabel={t("settings.s3Sync.clear")}
+              />
+            )}
 
             {/* Save status indicator */}
             {s3Dirty && (
@@ -1675,6 +1993,30 @@ export function WebdavSyncSection({
                     {t("settings.webdavSync.confirmUpload.legacyNotice")}
                   </p>
                 )}
+                {remoteRequiresPlaintextConfirm && (
+                  <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 space-y-2">
+                    <p className="text-xs font-medium text-destructive">
+                      {t(
+                        "settings.webdavSync.confirmUpload.plaintextDowngradeWarning",
+                      )}
+                    </p>
+                    <label className="flex items-start gap-2 cursor-pointer text-xs text-fg-1">
+                      <input
+                        type="checkbox"
+                        checked={confirmPlaintextOverwrite}
+                        onChange={(e) =>
+                          setConfirmPlaintextOverwrite(e.target.checked)
+                        }
+                        className="mt-0.5 shrink-0"
+                      />
+                      <span>
+                        {t(
+                          "settings.webdavSync.confirmUpload.plaintextDowngradeCheckbox",
+                        )}
+                      </span>
+                    </label>
+                  </div>
+                )}
               </div>
             </DialogDescription>
           </DialogHeader>
@@ -1682,7 +2024,13 @@ export function WebdavSyncSection({
             <Button variant="outline" onClick={closeDialog}>
               {t("common.cancel")}
             </Button>
-            <Button variant="destructive" onClick={handleUploadConfirm}>
+            <Button
+              variant="destructive"
+              onClick={handleUploadConfirm}
+              disabled={
+                remoteRequiresPlaintextConfirm && !confirmPlaintextOverwrite
+              }
+            >
               {t("settings.webdavSync.confirmUpload.confirm")}
             </Button>
           </DialogFooter>
@@ -1827,6 +2175,30 @@ export function WebdavSyncSection({
                     {t("settings.s3Sync.confirmUpload.warning")}
                   </p>
                 )}
+                {s3RemoteRequiresPlaintextConfirm && (
+                  <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 space-y-2">
+                    <p className="text-xs font-medium text-destructive">
+                      {t(
+                        "settings.webdavSync.confirmUpload.plaintextDowngradeWarning",
+                      )}
+                    </p>
+                    <label className="flex items-start gap-2 cursor-pointer text-xs text-fg-1">
+                      <input
+                        type="checkbox"
+                        checked={s3ConfirmPlaintextOverwrite}
+                        onChange={(e) =>
+                          setS3ConfirmPlaintextOverwrite(e.target.checked)
+                        }
+                        className="mt-0.5 shrink-0"
+                      />
+                      <span>
+                        {t(
+                          "settings.webdavSync.confirmUpload.plaintextDowngradeCheckbox",
+                        )}
+                      </span>
+                    </label>
+                  </div>
+                )}
               </div>
             </DialogDescription>
           </DialogHeader>
@@ -1834,7 +2206,13 @@ export function WebdavSyncSection({
             <Button variant="outline" onClick={closeS3Dialog}>
               {t("common.cancel")}
             </Button>
-            <Button variant="destructive" onClick={handleS3UploadConfirm}>
+            <Button
+              variant="destructive"
+              onClick={handleS3UploadConfirm}
+              disabled={
+                s3RemoteRequiresPlaintextConfirm && !s3ConfirmPlaintextOverwrite
+              }
+            >
               {t("settings.s3Sync.confirmUpload.confirm")}
             </Button>
           </DialogFooter>
@@ -1946,6 +2324,28 @@ export function WebdavSyncSection({
         confirmText={t("confirm.autoSync.confirm")}
         onConfirm={() => void handleAutoSyncConfirm()}
         onCancel={() => setShowAutoSyncConfirm(false)}
+      />
+
+      {/* ─── Clear WebDAV config confirmation dialog ──────── */}
+      <ConfirmDialog
+        isOpen={showClearConfirm}
+        variant="destructive"
+        title={t("settings.webdavSync.clearConfirm.title")}
+        message={t("settings.webdavSync.clearConfirm.message")}
+        confirmText={t("settings.webdavSync.clearConfirm.confirm")}
+        onConfirm={() => void handleClearConfirm()}
+        onCancel={() => setShowClearConfirm(false)}
+      />
+
+      {/* ─── Clear S3 config confirmation dialog ──────────── */}
+      <ConfirmDialog
+        isOpen={showS3ClearConfirm}
+        variant="destructive"
+        title={t("settings.s3Sync.clearConfirm.title")}
+        message={t("settings.s3Sync.clearConfirm.message")}
+        confirmText={t("settings.s3Sync.clearConfirm.confirm")}
+        onConfirm={() => void handleS3ClearConfirm()}
+        onCancel={() => setShowS3ClearConfirm(false)}
       />
     </section>
   );

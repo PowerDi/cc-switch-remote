@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   UsageSummary,
+  ProviderLimitStatus,
+  DataSourceSummary,
   UsageSummaryByApp,
   DailyStats,
   ProviderStats,
@@ -10,12 +12,10 @@ import type {
   ModelPricing,
   ModelsDevSyncConfig,
   ModelsDevSyncState,
-  ProviderLimitStatus,
   PaginatedLogs,
   SessionSyncResult,
-  DataSourceSummary,
 } from "@/types/usage";
-import type { UsageResult } from "@/types";
+import type { FetchedExchangeRates, UsageResult } from "@/types";
 import type { AppId } from "./types";
 import type { TemplateType } from "@/config/constants";
 import { LOCAL_MANAGEMENT_TARGET } from "@/lib/managementTarget";
@@ -440,5 +440,9 @@ export const usageApi = {
       return remoteApi.getDataSourceBreakdown(target.profile, target.secret);
     }
     return invoke("get_usage_data_sources");
+  },
+  /** 取 USD 对各显示币种的汇率：主源 open.er-api.com，失败退 floatrates.com */
+  fetchExchangeRates: async (): Promise<FetchedExchangeRates> => {
+    return invoke("fetch_exchange_rates");
   },
 };

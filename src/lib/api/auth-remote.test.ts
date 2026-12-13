@@ -60,7 +60,7 @@ describe("managed auth API", () => {
   });
 
   it("routes managed auth operations to the selected remote target", async () => {
-    const { authApi } = await import("./auth");
+    const authApi = await import("./auth");
     const status = {
       provider: "github_copilot",
       authenticated: false,
@@ -175,7 +175,7 @@ describe("managed auth API", () => {
   });
 
   it("keeps targeted reauthentication and cancellation on the local Tauri target", async () => {
-    const { authApi } = await import("./auth");
+    const authApi = await import("./auth");
     invokeMock.mockResolvedValueOnce({ device_code: "device" });
     invokeMock.mockResolvedValueOnce(true);
 

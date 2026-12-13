@@ -1,9 +1,9 @@
 import { useCallback, useState } from "react";
 import type { AppId } from "@/lib/api/types";
-import { SKILLS_APP_IDS } from "@/config/appConfig";
 import { useToggleSkillApp } from "@/hooks/useSkills";
 import type { ManagementTarget } from "@/lib/api/remote";
 import { LOCAL_MANAGEMENT_TARGET } from "@/lib/managementTarget";
+import { APP_IDS_WITH, appHas } from "@/config/appSpecs";
 
 const STORAGE_KEY = "cc-switch:skills:install-to";
 const DEFAULT_TARGETS: AppId[] = ["claude", "codex"];
@@ -14,9 +14,7 @@ function readStored(): AppId[] | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return null;
-    const apps = parsed.filter((app): app is AppId =>
-      SKILLS_APP_IDS.includes(app as AppId),
-    );
+    const apps = parsed.filter((app): app is AppId => appHas(app, "skills"));
     return apps.length ? apps : null;
   } catch {
     return null;
@@ -40,21 +38,24 @@ export function useSkillInstallTargets(
   target: ManagementTarget = LOCAL_MANAGEMENT_TARGET,
 ) {
   const [stored, setStored] = useState<AppId[]>(
-    () => readStored() ?? DEFAULT_TARGETS,
+    () => (target.type === "local" ? readStored() : null) ?? DEFAULT_TARGETS,
   );
   const toggleMutation = useToggleSkillApp(target);
 
   // 只算看得见的应用；一个都不剩时退回第一个可见应用
-  const targets = SKILLS_APP_IDS.filter(
+  const targets = APP_IDS_WITH.skills.filter(
     (app) => stored.includes(app) && visibleAppIds.includes(app),
   );
   const effective =
     targets.length > 0 ? targets : visibleAppIds.slice(0, 1).map((app) => app);
 
-  const setTargets = useCallback((apps: AppId[]) => {
-    setStored(apps);
-    writeStored(apps);
-  }, []);
+  const setTargets = useCallback(
+    (apps: AppId[]) => {
+      setStored(apps);
+      if (target.type === "local") writeStored(apps);
+    },
+    [target.type],
+  );
 
   /**
    * 先用 first 应用调用 install，再把其余应用逐个打开。

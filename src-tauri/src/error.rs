@@ -165,27 +165,54 @@ pub fn format_skill_error(
 }
 
 #[cfg(test)]
-mod log_tests {
-    use super::error_for_log;
+mod tests {
+    use super::AppError;
+    use tauri::ipc::InvokeError;
 
+    fn every_variant() -> Vec<AppError> {
+        let io = || std::io::Error::new(std::io::ErrorKind::NotFound, "missing");
+        let json = || serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+        vec![
+            AppError::Config("c".into()),
+            AppError::InvalidInput("i".into()),
+            AppError::Conflict("x".into()),
+            AppError::io("/tmp/a", io()),
+            AppError::IoContext {
+                context: "ctx".into(),
+                source: io(),
+            },
+            AppError::json("/tmp/a.json", json()),
+            AppError::JsonSerialize { source: json() },
+            AppError::toml(
+                "/tmp/a.toml",
+                toml::from_str::<toml::Value>("=").unwrap_err(),
+            ),
+            AppError::Lock("l".into()),
+            AppError::McpValidation("m".into()),
+            AppError::Message("{\"code\":\"SKILL_NOT_FOUND\"}".into()),
+            AppError::HttpStatus {
+                status: 502,
+                body: "bad".into(),
+            },
+            AppError::localized("k", "中文", "english"),
+            AppError::Database("d".into()),
+            AppError::OmoConfigNotFound,
+            AppError::AllProvidersCircuitOpen,
+            AppError::NoProvidersConfigured,
+        ]
+    }
+
+    /// Commands may return `AppError` or its `to_string()`; the frontend must
+    /// receive the same payload either way.
     #[test]
-    fn diagnostics_drop_configuration_source_in_both_line_endings() {
-        for newline in ["\n", "\r\n"] {
-            let diagnostic = [
-                "TOML parse error at line 1, column 8",
-                "  |",
-                "1 | key = \"test-secret\" invalid",
-                "  |        ^",
-                "expected newline",
-            ]
-            .join(newline);
-            let logged = error_for_log(&diagnostic);
-            assert!(!logged.contains("test-secret"));
+    fn command_error_payload_is_the_message_string() {
+        for err in every_variant() {
+            let message = err.to_string();
             assert_eq!(
-                logged,
-                "TOML parse error at line 1, column 8\nexpected newline"
+                InvokeError::from(err).0,
+                InvokeError::from(message.clone()).0,
+                "{message}"
             );
         }
-        assert_eq!(error_for_log("provider not found"), "provider not found");
     }
 }

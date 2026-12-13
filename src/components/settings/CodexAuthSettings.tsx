@@ -9,6 +9,7 @@ import { settingsApi } from "@/lib/api";
 import type { ManagementTarget } from "@/lib/api";
 import { LOCAL_MANAGEMENT_TARGET } from "@/lib/managementTarget";
 import { formatBytes } from "@/components/settings/BackupStorageSection";
+import { CodexQuotaProtectionSettings } from "./CodexQuotaProtectionSettings";
 
 type CodexAuthSettingsState = Settings | SettingsFormState;
 
@@ -149,9 +150,16 @@ export function CodexAuthSettings<TSettings extends CodexAuthSettingsState>({
     }
   };
 
-  // 设置 → 应用配置 → Codex 卡片里的三行（经典子 agent 开关在 Codex 聚合页签的「聚合设置」里）
+  // 设置 → 应用配置 → Codex 卡片里的认证、额度与会话设置
+  // 经典子 agent 开关在 Codex 聚合页签的「聚合设置」里。
   return (
     <>
+      {target.type === "local" && (
+        <CodexQuotaProtectionSettings
+          settings={settings}
+          onChange={(updates) => onChange(updates as Partial<TSettings>)}
+        />
+      )}
       <SettingsSwitchRow
         label={t("settings.preserveCodexOfficialAuthOnSwitch")}
         help={{
@@ -203,6 +211,8 @@ export function CodexAuthSettings<TSettings extends CodexAuthSettingsState>({
         title={t("confirm.unifyCodexHistory.title")}
         message={t("confirm.unifyCodexHistory.message")}
         checkboxLabel={t("confirm.unifyCodexHistory.migrateExisting")}
+        // 新版 Codex 会锁住留在官方组的会话，默认勾上迁入
+        checkboxDefaultChecked
         confirmText={t("confirm.unifyCodexHistory.confirm")}
         variant="info"
         onConfirm={handleEnableConfirm}

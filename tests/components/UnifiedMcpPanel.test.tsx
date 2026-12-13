@@ -1,3 +1,4 @@
+import { waitForOverlayTransition } from "../utils/overlayTransition";
 import {
   QueryClient,
   QueryClientProvider,
@@ -165,7 +166,7 @@ function PendingEditorSave() {
 const rowNames = () =>
   within(screen.getByRole("list", { name: "mcpPage.listLabel" }))
     .getAllByRole("listitem")
-    .map((item) => item.querySelector("span")?.textContent);
+    .map((item) => item.querySelector("span[title].truncate")?.textContent);
 
 describe("UnifiedMcpPanel", () => {
   beforeEach(() => {
@@ -260,7 +261,10 @@ describe("UnifiedMcpPanel", () => {
     const cell = screen.getAllByRole("button", { name: /appMatrix.cell/ })[1];
     act(() => cell.focus());
     expect(columns[1]).toHaveAttribute("data-highlighted");
+    expect(screen.queryByTestId("matrix-column-name")).not.toBeInTheDocument();
+    await userEvent.hover(columns[1]);
     expect(screen.getByTestId("matrix-column-name")).toHaveTextContent("Codex");
+    await userEvent.unhover(columns[1]);
     act(() => cell.blur());
     expect(columns[1]).not.toHaveAttribute("data-highlighted");
   });
@@ -569,6 +573,7 @@ describe("UnifiedMcpPanel", () => {
     );
 
     // 再来一次全部成功：通知条消失
+    await waitForOverlayTransition();
     await userEvent.click(
       screen.getByRole("button", { name: "mcpPage.moreActions" }),
     );

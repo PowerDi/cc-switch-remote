@@ -44,10 +44,15 @@ use crate::proxy::providers::xai_oauth_auth::{XaiOAuthAccount, XaiOAuthError, Xa
 static ROUTING_RUNTIME: Lazy<Result<tokio::runtime::Runtime, String>> =
     Lazy::new(|| tokio::runtime::Runtime::new().map_err(|e| e.to_string()));
 #[cfg(feature = "proxy-runtime")]
-static ROUTING_STATE: Lazy<Result<AppState, String>> = Lazy::new(|| {
-    let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
-    Ok(build_remote_app_state(db))
-});
+static ROUTING_STATE: Lazy<Result<AppState, String>> =
+    Lazy::new(|| Ok(build_remote_app_state(open_routing_database()?)));
+
+#[cfg(feature = "proxy-runtime")]
+fn open_routing_database() -> Result<Arc<Database>, String> {
+    let db = Database::init().map_err(|e| e.to_string())?;
+    db.bypass_connection_local_caches();
+    Ok(Arc::new(db))
+}
 
 static AUTH_RUNTIME: Lazy<Result<tokio::runtime::Runtime, String>> =
     Lazy::new(|| tokio::runtime::Runtime::new().map_err(|e| e.to_string()));
@@ -268,7 +273,7 @@ pub fn fetch_models_for_provider(
     } else {
         let db = Database::init().map_err(|e| e.to_string())?;
         Some(
-            db.get_provider_by_id(provider_id, app_type.as_str())
+            db.get_provider_by_id(provider_id, &app_type)
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| format!("Provider not found: {provider_id}"))?,
         )
@@ -327,6 +332,7 @@ async fn fetch_models_with_credentials(
         user_agent,
         options.api_format.as_deref(),
         request_headers.as_ref(),
+        false,
     )
     .await
 }
@@ -1097,7 +1103,7 @@ async fn probe_routing_runtime_status(
 ) -> Result<crate::proxy::types::ProxyStatus, String> {
     let config = state
         .db
-        .get_proxy_config()
+        .get_listen_config()
         .await
         .map_err(|e| format!("获取代理配置失败: {e}"))?;
 
@@ -1278,7 +1284,7 @@ async fn repair_enabled_routing_takeovers(state: &AppState) -> Result<(), String
     for app_type in REMOTE_ROUTING_APP_TYPES {
         let config = state
             .db
-            .get_proxy_config_for_app(app_type)
+            .get_proxy_config_for_app(&AppType::from_str(app_type).map_err(|e| e.to_string())?)
             .await
             .map_err(|e| e.to_string())?;
         let app = AppType::from_str(app_type).map_err(|e| e.to_string())?;
@@ -1292,7 +1298,8 @@ async fn repair_enabled_routing_takeovers(state: &AppState) -> Result<(), String
 
 #[cfg(feature = "proxy-runtime")]
 async fn disable_enabled_routing_takeovers(state: &AppState) -> Result<(), String> {
-    for app in crate::mode::controller::PROXY_APPS {
+    for app_type in REMOTE_ROUTING_APP_TYPES {
+        let app = app_mode_app(app_type)?;
         crate::mode::controller::exit(state, &app).await?;
     }
     Ok(())
@@ -1332,7 +1339,7 @@ pub fn routing_runtime_start() -> Result<crate::proxy::types::ProxyServerInfo, S
 #[cfg(feature = "proxy-runtime")]
 fn app_mode_app(app_type: &str) -> Result<AppType, String> {
     let app = AppType::from_str(app_type).map_err(|_| format!("Invalid app type: {app_type}"))?;
-    if !app.supports_local_proxy() {
+    if !app.spec().local_proxy {
         return Err(format!("{} 不支持路由模式", app.as_str()));
     }
     Ok(app)
@@ -1641,13 +1648,26 @@ pub fn routing_runtime_daemon_run() -> Result<(), String> {
     Err("This helper build does not include remote routing daemon support".to_string())
 }
 
+// Cloud sync keys belong to the host. The desktop never reads or changes them.
+fn redact_sync_keys(settings: &mut crate::settings::AppSettings) {
+    if let Some(sync) = &mut settings.webdav_sync {
+        sync.encryption_key.clear();
+    }
+    if let Some(sync) = &mut settings.s3_sync {
+        sync.encryption_key.clear();
+    }
+}
+
 pub fn get_settings() -> crate::settings::AppSettings {
-    crate::settings::get_settings_for_frontend()
+    let mut settings = crate::settings::get_settings_for_frontend();
+    redact_sync_keys(&mut settings);
+    settings
 }
 
 pub fn save_settings(settings_json: &str) -> Result<crate::settings::SettingsSaveResult, String> {
-    let settings: crate::settings::AppSettings =
+    let mut settings: crate::settings::AppSettings =
         serde_json::from_str(settings_json).map_err(|e| e.to_string())?;
+    redact_sync_keys(&mut settings);
     let state = build_command_state()?;
     let _runtime_guard = auth_runtime()?.enter();
     crate::settings::save_settings_with_state(&state, settings)
@@ -1742,7 +1762,8 @@ pub fn apply_profile(id: &str, scope: &str) -> Result<Vec<String>, String> {
 
 pub fn get_common_config_snippet(app_type: &str) -> Result<Option<String>, String> {
     let db = Database::init().map_err(|e| e.to_string())?;
-    db.get_config_snippet(app_type).map_err(|e| e.to_string())
+    db.get_config_snippet(&AppType::from_str(app_type).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())
 }
 
 pub fn set_common_config_snippet(app_type: &str, snippet: &str) -> Result<(), String> {
@@ -1750,7 +1771,7 @@ pub fn set_common_config_snippet(app_type: &str, snippet: &str) -> Result<(), St
     let is_cleared = snippet.trim().is_empty();
     let old_snippet = state
         .db
-        .get_config_snippet(app_type)
+        .get_config_snippet(&AppType::from_str(app_type).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
 
     validate_common_config_snippet(app_type, snippet)?;
@@ -1773,11 +1794,17 @@ pub fn set_common_config_snippet(app_type: &str, snippet: &str) -> Result<(), St
     };
     state
         .db
-        .set_config_snippet(app_type, value)
+        .set_config_snippet(
+            &AppType::from_str(app_type).map_err(|e| e.to_string())?,
+            value,
+        )
         .map_err(|e| e.to_string())?;
     state
         .db
-        .set_config_snippet_cleared(app_type, is_cleared)
+        .set_config_snippet_cleared(
+            &AppType::from_str(app_type).map_err(|e| e.to_string())?,
+            is_cleared,
+        )
         .map_err(|e| e.to_string())?;
 
     if matches!(app_type, "claude" | "codex" | "gemini") {
@@ -1835,7 +1862,7 @@ pub fn get_current_omo_provider_id(variant: &str) -> Result<String, String> {
     let variant = parse_omo_variant(variant)?;
     let db = Database::init().map_err(|e| e.to_string())?;
     let provider = db
-        .get_current_omo_provider("opencode", variant.category)
+        .get_current_omo_provider(&AppType::OpenCode, variant.category)
         .map_err(|e| e.to_string())?;
     Ok(provider.map(|provider| provider.id).unwrap_or_default())
 }
@@ -1845,13 +1872,13 @@ pub fn disable_current_omo(variant: &str) -> Result<(), String> {
     let state = build_command_state()?;
     let providers = state
         .db
-        .get_all_providers("opencode")
+        .get_all_providers(&AppType::OpenCode)
         .map_err(|e| e.to_string())?;
     for (id, provider) in &providers {
         if provider.category.as_deref() == Some(variant.category) {
             state
                 .db
-                .clear_omo_provider_current("opencode", id, variant.category)
+                .clear_omo_provider_current(&AppType::OpenCode, id, variant.category)
                 .map_err(|e| e.to_string())?;
         }
     }
@@ -1914,8 +1941,8 @@ pub fn webdav_upload() -> Result<Value, String> {
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     let mut settings = require_enabled_webdav_settings()?;
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
-    let result = runtime.block_on(crate::services::webdav_sync::run_with_sync_lock(
-        crate::services::webdav_sync::upload(&db, &mut settings),
+    let result = runtime.block_on(crate::services::sync_protocol::run_with_sync_lock(
+        crate::services::webdav_sync::upload(&db, &mut settings, false),
     ));
     map_webdav_sync_result(result, &mut settings, "manual")
 }
@@ -1926,7 +1953,7 @@ pub fn webdav_download() -> Result<Value, String> {
     let mut settings = require_enabled_webdav_settings()?;
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     let mut value = map_webdav_sync_result(
-        runtime.block_on(crate::services::webdav_sync::run_with_sync_lock(
+        runtime.block_on(crate::services::sync_protocol::run_with_sync_lock(
             crate::services::webdav_sync::download(&db, &mut settings),
         )),
         &mut settings,
@@ -1941,7 +1968,7 @@ pub fn webdav_download_preflight(
     let settings = require_enabled_webdav_settings()?;
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime
-        .block_on(crate::services::webdav_sync::run_with_sync_lock(
+        .block_on(crate::services::sync_protocol::run_with_sync_lock(
             crate::services::webdav_sync::preflight_download(&settings),
         ))
         .map_err(|e| e.to_string())
@@ -1955,7 +1982,7 @@ pub fn webdav_download_with_mode(
     let mut settings = require_enabled_webdav_settings()?;
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     let mut value = map_webdav_sync_result(
-        runtime.block_on(crate::services::webdav_sync::run_with_sync_lock(
+        runtime.block_on(crate::services::sync_protocol::run_with_sync_lock(
             crate::services::webdav_sync::download_with_restore_mode(&db, &mut settings, mode),
         )),
         &mut settings,
@@ -2013,8 +2040,8 @@ pub fn s3_upload() -> Result<Value, String> {
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     let mut settings = require_enabled_s3_settings()?;
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
-    let result = runtime.block_on(crate::services::s3_sync::run_with_sync_lock(
-        crate::services::s3_sync::upload(&db, &mut settings),
+    let result = runtime.block_on(crate::services::sync_protocol::run_with_sync_lock(
+        crate::services::s3_sync::upload(&db, &mut settings, false),
     ));
     map_s3_sync_result(result, &mut settings, "manual")
 }
@@ -2025,7 +2052,7 @@ pub fn s3_download() -> Result<Value, String> {
     let mut settings = require_enabled_s3_settings()?;
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     let mut value = map_s3_sync_result(
-        runtime.block_on(crate::services::s3_sync::run_with_sync_lock(
+        runtime.block_on(crate::services::sync_protocol::run_with_sync_lock(
             crate::services::s3_sync::download(&db, &mut settings),
         )),
         &mut settings,
@@ -2040,7 +2067,7 @@ pub fn s3_download_preflight(
     let settings = require_enabled_s3_settings()?;
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime
-        .block_on(crate::services::s3_sync::run_with_sync_lock(
+        .block_on(crate::services::sync_protocol::run_with_sync_lock(
             crate::services::s3_sync::preflight_download(&settings),
         ))
         .map_err(|e| e.to_string())
@@ -2054,7 +2081,7 @@ pub fn s3_download_with_mode(
     let mut settings = require_enabled_s3_settings()?;
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     let mut value = map_s3_sync_result(
-        runtime.block_on(crate::services::s3_sync::run_with_sync_lock(
+        runtime.block_on(crate::services::sync_protocol::run_with_sync_lock(
             crate::services::s3_sync::download_with_restore_mode(&db, &mut settings, mode),
         )),
         &mut settings,
@@ -2078,7 +2105,9 @@ fn resolve_webdav_password_for_request(
     existing: Option<crate::settings::WebDavSyncSettings>,
     preserve_empty_password: bool,
 ) -> crate::settings::WebDavSyncSettings {
+    incoming.encryption_key.clear();
     if let Some(existing_settings) = existing {
+        incoming.encryption_key = existing_settings.encryption_key;
         if preserve_empty_password && incoming.password.is_empty() {
             incoming.password = existing_settings.password;
         }
@@ -2091,7 +2120,9 @@ fn resolve_s3_secret_for_request(
     existing: Option<crate::settings::S3SyncSettings>,
     preserve_empty_secret: bool,
 ) -> crate::settings::S3SyncSettings {
+    incoming.encryption_key.clear();
     if let Some(existing_settings) = existing {
+        incoming.encryption_key = existing_settings.encryption_key;
         if preserve_empty_secret && incoming.secret_access_key.is_empty() {
             incoming.secret_access_key = existing_settings.secret_access_key;
         }
@@ -2237,15 +2268,13 @@ pub fn run_tool_lifecycle_action(tools_json: &str, action: &str) -> Result<(), S
     } else {
         serde_json::from_str(tools_json).map_err(|e| e.to_string())?
     };
-    let db = Database::init().map_err(|e| e.to_string())?;
-    let outbound_proxy = db.get_global_proxy_url().map_err(|e| e.to_string())?;
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime.block_on(crate::tool_environment::run_tool_lifecycle_action(
+        crate::tool_environment::ToolLifecycleProgress::noop(),
         tools.clone(),
         action.to_string(),
         None,
         None,
-        outbound_proxy,
     ))?;
 
     if action == "install" {
@@ -2269,7 +2298,7 @@ pub fn probe_tool_installations(
 
 pub fn list_tool_installations(
     tools_json: &str,
-) -> Result<Vec<crate::tool_environment::ToolInstallationReport>, String> {
+) -> Result<Vec<crate::tool_environment::ToolInstallationOverview>, String> {
     let tools: Vec<String> = if tools_json.trim().is_empty() || tools_json == "-" {
         Vec::new()
     } else {
@@ -2388,7 +2417,7 @@ pub fn update_provider(
     let provider_id = original_id.unwrap_or(provider.id.as_str());
     let existing_provider = state
         .db
-        .get_provider_by_id(provider_id, app.as_str())
+        .get_provider_by_id(provider_id, &app)
         .map_err(|e| e.to_string())?;
     restore_provider_toml(
         &app,
@@ -2429,7 +2458,7 @@ pub fn editor_view(
     if let Some(id) = options.provider_id.as_deref() {
         if let Some(row) = state
             .db
-            .get_provider_by_id(id, app.as_str())
+            .get_provider_by_id(id, &app)
             .map_err(|e| e.to_string())?
         {
             restore_provider_toml(&app, Some(&row.settings_config), &mut settings_config)?;
@@ -2521,7 +2550,7 @@ pub fn add_provider_from_editor(
     let state = build_remote_app_state(db);
     let existing = state
         .db
-        .get_provider_by_id(&provider.id, app.as_str())
+        .get_provider_by_id(&provider.id, &app)
         .map_err(|e| e.to_string())?;
     restore_editor_save_secrets(&state, &app, existing.as_ref(), &mut provider, &mut editor)?;
     ProviderService::add_from_editor(&state, app, provider, add_to_live, Some(editor))
@@ -2544,7 +2573,7 @@ pub fn update_provider_from_editor(
     let provider_id = original_id.unwrap_or(provider.id.as_str());
     let existing = state
         .db
-        .get_provider_by_id(provider_id, app.as_str())
+        .get_provider_by_id(provider_id, &app)
         .map_err(|e| e.to_string())?;
     restore_editor_save_secrets(&state, &app, existing.as_ref(), &mut provider, &mut editor)?;
     ProviderService::update_from_editor(&state, app, original_id, provider, Some(editor))
@@ -2598,7 +2627,7 @@ pub fn stream_check_provider(
     let state = build_command_state()?;
     let providers = state
         .db
-        .get_all_providers(app.as_str())
+        .get_all_providers(&app)
         .map_err(|e| e.to_string())?;
     let provider = providers
         .get(provider_id)
@@ -2910,7 +2939,10 @@ pub fn list_universal_providers() -> Result<IndexMap<String, UniversalProvider>,
 pub fn get_universal_provider(id: &str) -> Result<Option<UniversalProvider>, String> {
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     let state = build_remote_app_state(db);
-    let provider = ProviderService::get_universal(&state, id).map_err(|e| e.to_string())?;
+    let provider = state
+        .db
+        .get_universal_provider(id)
+        .map_err(|e| e.to_string())?;
     let Some(provider) = provider else {
         return Ok(None);
     };
@@ -2926,8 +2958,10 @@ pub fn upsert_universal_provider(provider_json: &str) -> Result<bool, String> {
         serde_json::from_str(provider_json).map_err(|e| e.to_string())?;
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     let state = build_remote_app_state(db);
-    if let Some(existing_provider) =
-        ProviderService::get_universal(&state, &provider.id).map_err(|e| e.to_string())?
+    if let Some(existing_provider) = state
+        .db
+        .get_universal_provider(&provider.id)
+        .map_err(|e| e.to_string())?
     {
         restore_redacted_secret_values_for(&existing_provider, &mut provider)
             .map_err(|e| e.to_string())?;
@@ -2987,7 +3021,9 @@ pub fn get_routing_app_config(
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime
-        .block_on(db.get_proxy_config_for_app(app_type))
+        .block_on(
+            db.get_proxy_config_for_app(&AppType::from_str(app_type).map_err(|e| e.to_string())?),
+        )
         .map_err(|e| e.to_string())
 }
 
@@ -3032,7 +3068,9 @@ pub fn get_pricing_model_source(app_type: &str) -> Result<String, String> {
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime
-        .block_on(db.get_pricing_model_source(app_type))
+        .block_on(
+            db.get_pricing_model_source(&AppType::from_str(app_type).map_err(|e| e.to_string())?),
+        )
         .map_err(|e| e.to_string())
 }
 
@@ -3040,32 +3078,48 @@ pub fn set_pricing_model_source(app_type: &str, value: &str) -> Result<(), Strin
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime
-        .block_on(db.set_pricing_model_source(app_type, value))
+        .block_on(db.set_pricing_model_source(
+            &AppType::from_str(app_type).map_err(|e| e.to_string())?,
+            value,
+        ))
         .map_err(|e| e.to_string())
 }
 
 pub fn get_routing_failover_queue(
     app_type: &str,
 ) -> Result<Vec<crate::database::FailoverQueueItem>, String> {
-    let db = Database::init().map_err(|e| e.to_string())?;
-    db.get_failover_queue(app_type).map_err(|e| e.to_string())
+    crate::services::failover::queue(routing_state()?, app_type)
 }
 
 pub fn get_routing_available_failover_providers(app_type: &str) -> Result<Vec<Provider>, String> {
-    let db = Database::init().map_err(|e| e.to_string())?;
-    db.get_available_providers_for_failover(app_type)
-        .map_err(|e| e.to_string())
+    let app = crate::services::failover::require_failover_app(app_type)?;
+    let state = routing_state()?;
+    let queue = crate::services::failover::queue(state, app_type)?;
+    let mut providers: IndexMap<String, Provider> =
+        serde_json::from_value(list_providers(app.clone())?).map_err(|e| e.to_string())?;
+    providers.retain(|id, p| {
+        !queue.iter().any(|row| &row.provider_id == id)
+            && crate::proxy::provider_router::provider_supports_failover(&app, p)
+    });
+    Ok(providers.into_values().collect())
 }
 
 pub fn add_routing_failover_queue(app_type: &str, provider_id: &str) -> Result<(), String> {
-    let db = Database::init().map_err(|e| e.to_string())?;
-    db.add_to_failover_queue(app_type, provider_id)
+    let app = crate::services::failover::require_failover_app(app_type)?;
+    let db = &routing_state()?.db;
+    crate::services::failover::require_failover_provider(db, &app, provider_id)?;
+    db.add_to_failover_queue(&app, provider_id)
         .map_err(|e| e.to_string())
 }
 
 pub fn remove_routing_failover_queue(app_type: &str, provider_id: &str) -> Result<(), String> {
-    let db = Database::init().map_err(|e| e.to_string())?;
-    db.remove_from_failover_queue(app_type, provider_id)
+    let app = crate::services::failover::require_failover_app(app_type)?;
+    routing_runtime()?
+        .block_on(
+            routing_state()?
+                .proxy_service
+                .remove_from_failover_queue(&app, provider_id),
+        )
         .map_err(|e| e.to_string())
 }
 
@@ -3073,100 +3127,21 @@ pub fn get_routing_auto_failover_enabled(app_type: &str) -> Result<bool, String>
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime
-        .block_on(db.get_proxy_config_for_app(app_type))
+        .block_on(
+            db.get_proxy_config_for_app(&AppType::from_str(app_type).map_err(|e| e.to_string())?),
+        )
         .map(|config| config.auto_failover_enabled)
         .map_err(|e| e.to_string())
 }
 
 pub fn set_routing_auto_failover_enabled(app_type: &str, enabled: bool) -> Result<(), String> {
-    let app = AppType::from_str(app_type).map_err(|_| format!("Invalid app type: {app_type}"))?;
-
-    #[cfg(feature = "proxy-runtime")]
-    let state = routing_state()?;
-    #[cfg(feature = "proxy-runtime")]
-    let db = state.db.clone();
-    #[cfg(feature = "proxy-runtime")]
-    let runtime = routing_runtime()?;
-
-    #[cfg(not(feature = "proxy-runtime"))]
-    let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
-    #[cfg(not(feature = "proxy-runtime"))]
-    let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
-
-    runtime.block_on(async {
-        let mut config = db
-            .get_proxy_config_for_app(app_type)
-            .await
-            .map_err(|e| e.to_string())?;
-        let previous_config = config.clone();
-
-        if enabled && !crate::mode::current::is_proxy(&app) {
-            return Err("需要先启用该应用的远程路由，再开启故障转移".to_string());
-        }
-
-        let mut auto_added_provider_id: Option<String> = None;
-        let p1_provider_id = if enabled {
-            let mut queue = db.get_failover_queue(app_type).map_err(|e| e.to_string())?;
-            if queue.is_empty() {
-                let current_id = crate::mode::current::provider_for(
-                    &db,
-                    &app,
-                    crate::mode::current::Purpose::InUse,
-                )
-                .map_err(|e| e.to_string())?
-                .ok_or_else(|| {
-                    "故障转移队列为空，且未设置当前供应商，无法开启故障转移".to_string()
-                })?;
-
-                db.add_to_failover_queue(app_type, &current_id)
-                    .map_err(|e| e.to_string())?;
-                auto_added_provider_id = Some(current_id);
-
-                queue = db.get_failover_queue(app_type).map_err(|e| e.to_string())?;
-            }
-
-            queue
-                .first()
-                .map(|item| item.provider_id.clone())
-                .ok_or_else(|| "故障转移队列为空，无法开启故障转移".to_string())?
-        } else {
-            String::new()
-        };
-
-        #[cfg(not(feature = "proxy-runtime"))]
-        if enabled {
-            if let Some(provider_id) = auto_added_provider_id {
-                let _ = db.remove_from_failover_queue(app_type, &provider_id);
-            }
-            return Err(
-                "This helper build does not include remote routing runtime support".to_string(),
-            );
-        }
-
-        config.auto_failover_enabled = enabled;
-        if let Err(error) = db.update_proxy_config_for_app(config).await {
-            if let Some(provider_id) = auto_added_provider_id {
-                let _ = db.remove_from_failover_queue(app_type, &provider_id);
-            }
-            return Err(error.to_string());
-        }
-
-        if enabled {
-            #[cfg(feature = "proxy-runtime")]
-            if let Err(error) =
-                crate::mode::controller::switch_route_for_failover(state, &app, &p1_provider_id)
-                    .await
-            {
-                let _ = db.update_proxy_config_for_app(previous_config).await;
-                if let Some(provider_id) = auto_added_provider_id {
-                    let _ = db.remove_from_failover_queue(app_type, &provider_id);
-                }
-                return Err(error);
-            }
-        }
-
-        Ok(())
-    })
+    routing_runtime()?
+        .block_on(crate::services::failover::set_enabled(
+            routing_state()?,
+            app_type,
+            enabled,
+        ))
+        .map(|_| ())
 }
 
 pub fn update_routing_app_config(config_json: &str) -> Result<(), String> {
@@ -3180,7 +3155,9 @@ pub fn update_routing_app_config(config_json: &str) -> Result<(), String> {
         let runtime = routing_runtime()?;
         runtime.block_on(async {
             let previous = db
-                .get_proxy_config_for_app(&config.app_type)
+                .get_proxy_config_for_app(
+                    &AppType::from_str(&config.app_type).map_err(|e| e.to_string())?,
+                )
                 .await
                 .map_err(|e| e.to_string())?;
             let app_type = config.app_type.clone();
@@ -3246,13 +3223,16 @@ pub fn get_routing_provider_health(
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime
-        .block_on(db.get_provider_health(provider_id, app_type))
+        .block_on(db.get_provider_health(
+            provider_id,
+            &AppType::from_str(app_type).map_err(|e| e.to_string())?,
+        ))
         .map_err(|e| e.to_string())
 }
 
 pub fn reset_routing_circuit_breaker(app_type: &str, provider_id: &str) -> Result<(), String> {
     let app = AppType::from_str(app_type).map_err(|e| e.to_string())?;
-    if !app.supports_local_proxy() {
+    if !app.spec().local_proxy {
         return Err(format!("{} 不支持本地路由", app.as_str()));
     }
     #[cfg(feature = "proxy-runtime")]
@@ -3274,7 +3254,7 @@ pub fn reset_routing_circuit_breaker(app_type: &str, provider_id: &str) -> Resul
         {
             return Err("外部路由 daemon 暂不支持重置运行中熔断器；服务及原状态未变 (Live circuit-breaker reset requires a managed runtime)".to_string());
         }
-        db.update_provider_health(provider_id, app_type, true, None)
+        db.update_provider_health_with_threshold(provider_id, &app, true, None, 1)
             .await
             .map_err(|e| e.to_string())?;
 
@@ -3282,11 +3262,11 @@ pub fn reset_routing_circuit_breaker(app_type: &str, provider_id: &str) -> Resul
         {
             state
                 .proxy_service
-                .reset_provider_circuit_breaker(provider_id, app_type)
-                .await?;
+                .forget_circuit_breakers(&app, Some(provider_id))
+                .await;
 
             let config = db
-                .get_proxy_config_for_app(app_type)
+                .get_proxy_config_for_app(&AppType::from_str(app_type).map_err(|e| e.to_string())?)
                 .await
                 .map_err(|e| e.to_string())?;
 
@@ -3298,7 +3278,7 @@ pub fn reset_routing_circuit_breaker(app_type: &str, provider_id: &str) -> Resul
                     &db, &app, crate::mode::current::Purpose::InUse,
                 ).map_err(|e| e.to_string())?;
                 if let Some(current_id) = current_id {
-                    let queue = db.get_failover_queue(app_type).map_err(|e| e.to_string())?;
+                    let queue = db.get_failover_queue(&AppType::from_str(app_type).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
                     let restored_order = queue
                         .iter()
                         .find(|item| item.provider_id == provider_id)
@@ -3311,7 +3291,7 @@ pub fn reset_routing_circuit_breaker(app_type: &str, provider_id: &str) -> Resul
                     if let (Some(restored), Some(current)) = (restored_order, current_order) {
                         if restored < current {
                             if let Err(error) = crate::mode::controller::record_failover_route(
-                                state, &app, provider_id,
+                                state, &app, provider_id, db.route_revision(&app),
                             ).await
                             {
                                 log::error!("[Recovery] 远程熔断器重置后自动切换失败: {error}");
@@ -3326,41 +3306,12 @@ pub fn reset_routing_circuit_breaker(app_type: &str, provider_id: &str) -> Resul
     })
 }
 
+// Older clients used one global setting. Never overwrite individual app policies.
 pub fn get_routing_circuit_breaker_config() -> Result<crate::proxy::CircuitBreakerConfig, String> {
-    let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
-    let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
-    runtime
-        .block_on(db.get_circuit_breaker_config())
-        .map_err(|e| e.to_string())
+    Err("Circuit breaker settings are now per app. Update CC Switch Remote.".into())
 }
-
-pub fn update_routing_circuit_breaker_config(config_json: &str) -> Result<(), String> {
-    let config: crate::proxy::CircuitBreakerConfig =
-        serde_json::from_str(config_json).map_err(|e| e.to_string())?;
-
-    #[cfg(feature = "proxy-runtime")]
-    let state = routing_state()?;
-    #[cfg(feature = "proxy-runtime")]
-    let db = state.db.clone();
-    #[cfg(feature = "proxy-runtime")]
-    let runtime = routing_runtime()?;
-
-    #[cfg(not(feature = "proxy-runtime"))]
-    let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
-    #[cfg(not(feature = "proxy-runtime"))]
-    let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
-
-    runtime.block_on(async {
-        db.update_circuit_breaker_config(&config)
-            .await
-            .map_err(|e| e.to_string())?;
-        #[cfg(feature = "proxy-runtime")]
-        state
-            .proxy_service
-            .update_circuit_breaker_configs(config)
-            .await?;
-        Ok(())
-    })
+pub fn update_routing_circuit_breaker_config(_config_json: &str) -> Result<(), String> {
+    Err("Circuit breaker settings are now per app. Update CC Switch Remote.".into())
 }
 
 pub fn get_routing_circuit_breaker_stats(
@@ -3371,11 +3322,13 @@ pub fn get_routing_circuit_breaker_stats(
     {
         let state = routing_state()?;
         let runtime = routing_runtime()?;
-        runtime.block_on(
-            state
-                .proxy_service
-                .get_circuit_breaker_stats(provider_id, app_type),
-        )
+        let app = app_mode_app(app_type)?;
+        runtime.block_on(async {
+            match state.proxy_service.provider_router().await {
+                Some(router) => Ok(router.get_circuit_breaker_stats(provider_id, &app).await),
+                None => Ok(None),
+            }
+        })
     }
 
     #[cfg(not(feature = "proxy-runtime"))]
@@ -3553,18 +3506,11 @@ fn import_default_config_internal(state: &AppState, app_type: AppType) -> Result
     let imported = ProviderService::import_default_config(state, app_type.clone())?;
 
     if imported {
-        if state
-            .db
-            .should_auto_extract_config_snippet(app_type.as_str())?
-        {
+        if state.db.should_auto_extract_config_snippet(&app_type)? {
             match ProviderService::extract_common_config_snippet(state, app_type.clone()) {
                 Ok(snippet) if !snippet.is_empty() && snippet != "{}" => {
-                    let _ = state
-                        .db
-                        .set_config_snippet(app_type.as_str(), Some(snippet));
-                    let _ = state
-                        .db
-                        .set_config_snippet_cleared(app_type.as_str(), false);
+                    let _ = state.db.set_config_snippet(&app_type, Some(snippet));
+                    let _ = state.db.set_config_snippet_cleared(&app_type, false);
                 }
                 _ => {}
             }
@@ -3659,7 +3605,7 @@ pub fn toggle_mcp_app(server_id: &str, app: AppType, enabled: bool) -> Result<()
 pub fn import_mcp_from_apps() -> Result<usize, String> {
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     let state = build_remote_app_state(db);
-    McpService::import_from_supported_apps(&state).map_err(|e| e.to_string())
+    McpService::import_from_all_apps(&state).map_err(|e| e.to_string())
 }
 
 pub fn list_prompts(app: AppType) -> Result<IndexMap<String, Prompt>, String> {
@@ -3761,7 +3707,8 @@ pub fn discover_available_skills() -> Result<SkillDiscoveryResult, String> {
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     let repos = db.get_skill_repos().map_err(|e| e.to_string())?;
     let service = SkillService::new();
-    crate::runtime::block_on(service.discover_available_report(repos)).map_err(|e| e.to_string())
+    crate::runtime::block_on(service.discover_available_report(repos, false))
+        .map_err(|e| e.to_string())
 }
 
 /// 同上：与 desktop 的 `check_skill_updates` 共用 `check_updates_report`。
@@ -3786,7 +3733,9 @@ pub fn list_skill_repos() -> Result<Vec<SkillRepo>, String> {
 }
 
 pub fn add_skill_repo(repo_json: &str) -> Result<bool, String> {
-    let repo: SkillRepo = serde_json::from_str(repo_json).map_err(|e| e.to_string())?;
+    let mut repo: SkillRepo = serde_json::from_str(repo_json).map_err(|e| e.to_string())?;
+    repo.host = repo.host.trim().to_ascii_lowercase();
+    SkillService::validate_repo(&repo).map_err(|e| e.to_string())?;
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     db.save_skill_repo(&repo).map_err(|e| e.to_string())?;
     Ok(true)
@@ -3825,6 +3774,47 @@ mod tests {
 
     #[test]
     #[serial]
+    fn routing_database_observes_serve_writes_and_preserves_state_on_error() {
+        let home = tempfile::tempdir().unwrap();
+        let _guard = TestHomeGuard::set(home.path());
+        let db = open_routing_database().unwrap();
+        let read = || db.get_pricing_model_source_sync(&AppType::Claude).unwrap();
+        assert_eq!(read(), "response");
+        let write = |value: &str| {
+            crate::cli::serve::handle_line(
+                &json!({
+                    "id": "pricing",
+                    "command": ["routing-config", "set-pricing-model-source", "claude", value]
+                })
+                .to_string(),
+            )
+        };
+        assert!(write("request").ok);
+        assert_eq!(read(), "request");
+        assert!(!write("invalid").ok);
+        assert_eq!(read(), "request");
+        assert!(write("response").ok);
+        assert_eq!(read(), "response");
+    }
+
+    #[test]
+    #[serial]
+    fn helper_skill_repo_uses_shared_validation_before_writing() {
+        let home = tempfile::tempdir().unwrap();
+        let _guard = TestHomeGuard::set(home.path());
+        let repo = json!({"host": " GitHub.COM ", "owner": "fixture", "name": "sample", "branch": "main", "enabled": true});
+        add_skill_repo(&repo.to_string()).unwrap();
+        let mut invalid = repo.clone();
+        invalid["branch"] = json!("../invalid");
+        assert!(add_skill_repo(&invalid.to_string()).is_err());
+        let repos = list_skill_repos().unwrap();
+        let saved = repos.iter().find(|r| r.owner == "fixture").unwrap();
+        assert_eq!(saved.host, "github.com");
+        assert_eq!(saved.branch, "main");
+    }
+
+    #[test]
+    #[serial]
     fn helper_settings_save_preserves_redacted_secrets_and_backend_migrations() {
         use crate::settings::{
             AppSettings, CodexProviderTemplateMigration, LocalMigrations, S3SyncSettings,
@@ -3838,12 +3828,14 @@ mod tests {
                 base_url: "https://dav.example.com".to_string(),
                 username: "alice".to_string(),
                 password: "webdav-secret".to_string(),
+                encryption_key: "fixture-dav-key".into(),
                 ..WebDavSyncSettings::default()
             }),
             s3_sync: Some(S3SyncSettings {
                 bucket: "settings-test".to_string(),
                 access_key_id: "ak".to_string(),
                 secret_access_key: "s3-secret".to_string(),
+                encryption_key: "fixture-s3-key".into(),
                 ..S3SyncSettings::default()
             }),
             local_migrations: Some(LocalMigrations {
@@ -3857,13 +3849,28 @@ mod tests {
         };
         crate::settings::update_settings(existing).expect("seed settings");
 
-        let mut incoming = crate::settings::get_settings_for_frontend();
+        let mut incoming = get_settings();
+        assert!(incoming
+            .webdav_sync
+            .as_ref()
+            .unwrap()
+            .encryption_key
+            .is_empty());
+        assert!(incoming.s3_sync.as_ref().unwrap().encryption_key.is_empty());
         incoming.language = Some("zh".to_string());
         incoming.local_migrations = None;
         save_settings(&serde_json::to_string(&incoming).expect("settings JSON"))
             .expect("helper settings save");
 
         let saved = crate::settings::get_settings();
+        assert_eq!(
+            saved.webdav_sync.as_ref().unwrap().encryption_key,
+            "fixture-dav-key"
+        );
+        assert_eq!(
+            saved.s3_sync.as_ref().unwrap().encryption_key,
+            "fixture-s3-key"
+        );
         assert_eq!(
             saved
                 .webdav_sync
@@ -3974,7 +3981,7 @@ mod tests {
             created_at: Some(1),
             updated_at: Some(1),
         };
-        db.save_prompt("claude", &prompt)
+        db.save_prompt(&crate::app_config::AppType::Claude, &prompt)
             .expect("save restored prompt");
 
         let live_path = home.path().join(".claude/CLAUDE.md");
@@ -4005,7 +4012,7 @@ mod tests {
             created_at: Some(1),
             updated_at: Some(1),
         };
-        db.save_prompt("claude", &prompt)
+        db.save_prompt(&crate::app_config::AppType::Claude, &prompt)
             .expect("save restored prompt");
 
         let live_path = home.path().join(".claude/CLAUDE.md");
@@ -4058,7 +4065,7 @@ pub fn update_pi_provider_usage_script(app: AppType, id: &str, json: &str) -> Re
     // Script credentials follow the centralized read/redact/restore contract.
     if let Some(row) = state
         .db
-        .get_provider_by_id(id, app.as_str())
+        .get_provider_by_id(id, &app)
         .map_err(|e| e.to_string())?
     {
         if let Some(existing) = row.meta.and_then(|m| m.usage_script) {

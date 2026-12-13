@@ -3,6 +3,7 @@ import { remoteApi } from "@/lib/api/remote";
 import type { ManagementTarget } from "@/lib/api/remote";
 import type {
   ToolInstallationReport,
+  ToolInstallationOverview,
   ToolUninstallPlan,
   ToolUninstallCandidate,
 } from "@/lib/api/settings";
@@ -97,7 +98,7 @@ export const toolEnvironmentApi = {
   async listToolInstallations(
     tools: string[],
     target: ManagementTarget = LOCAL_MANAGEMENT_TARGET,
-  ): Promise<ToolInstallationReport[]> {
+  ): Promise<ToolInstallationOverview[]> {
     if (target.type === "remote") {
       return await remoteApi.listToolInstallations(
         target.profile,

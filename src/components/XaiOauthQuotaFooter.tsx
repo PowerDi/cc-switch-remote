@@ -11,6 +11,7 @@ interface XaiOauthQuotaFooterProps {
   /** 是否为当前激活的供应商 */
   isCurrent?: boolean;
   target?: ManagementTarget;
+  autoQueryInterval?: number;
 }
 
 /**
@@ -25,16 +26,19 @@ const XaiOauthQuotaFooter: React.FC<XaiOauthQuotaFooterProps> = ({
   inline = false,
   isCurrent = false,
   target,
+  autoQueryInterval = 5,
 }) => {
-  const display = useQuotaDisplay();
+  const display = useQuotaDisplay(target);
   const {
     data: quota,
     isFetching: loading,
     refetch,
+    manualIdle,
   } = useXaiOauthQuota(meta, {
-    enabled: true,
-    autoQuery: isCurrent,
     target,
+    enabled: true,
+    autoQuery: isCurrent && autoQueryInterval > 0,
+    autoQueryIntervalMinutes: autoQueryInterval,
   });
 
   return (
@@ -42,7 +46,7 @@ const XaiOauthQuotaFooter: React.FC<XaiOauthQuotaFooterProps> = ({
       quota={quota}
       loading={loading}
       refetch={refetch}
-      appIdForExpiredHint="xai_oauth"
+      idle={manualIdle}
       inline={inline}
       display={display}
     />

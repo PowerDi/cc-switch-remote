@@ -92,9 +92,6 @@ const omoSlimHooks = createOmoQueryHooks("omo-slim", omoSlimApi);
 
 // ── Backward-compatible exports ────────────────────────────────
 
-export const omoKeys = omoHooks.keys;
-export const omoSlimKeys = omoSlimHooks.keys;
-
 export const useCurrentOmoProviderId = omoHooks.useCurrentProviderId;
 export const useReadOmoLocalFile = omoHooks.useReadLocalFile;
 export const useDisableCurrentOmo = omoHooks.useDisableCurrent;
@@ -102,3 +99,6 @@ export const useDisableCurrentOmo = omoHooks.useDisableCurrent;
 export const useCurrentOmoSlimProviderId = omoSlimHooks.useCurrentProviderId;
 export const useReadOmoSlimLocalFile = omoSlimHooks.useReadLocalFile;
 export const useDisableCurrentOmoSlim = omoSlimHooks.useDisableCurrent;
+
+export const omoKeys = omoHooks.keys;
+export const omoSlimKeys = omoSlimHooks.keys;

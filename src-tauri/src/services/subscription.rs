@@ -3,6 +3,7 @@
 //! 读取 CLI 工具的已有 OAuth 凭据，查询官方订阅额度。
 //! 第一层：仅读取凭据，不实现登录/刷新。
 
+use crate::provider::PaceWindow;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -34,6 +35,8 @@ pub struct QuotaTier {
     pub utilization: f64,
     /// ISO 8601 重置时间
     pub resets_at: Option<String>,
+    #[serde(default, skip_serializing_if = "PaceWindow::is_by_tier")]
+    pub pace_window: PaceWindow,
     /// ZenMux: 已用额度（USD）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub used_value_usd: Option<f64>,
@@ -78,11 +81,35 @@ pub struct SubscriptionQuota {
     /// ChatGPT 订阅买的 Codex Credits 余额（额度用完后才扣）；没有、不限量或为 0 时为 None
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credits_balance: Option<f64>,
+    /// 套餐显示名（「Pro 200」「AI Pro」「SuperGrok Heavy」…），授权中心的账号行显示；
+    /// 只有能顺带查到套餐的服务填，认不出或查不到时为 None
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_name: Option<String>,
     pub error: Option<String>,
     pub queried_at: Option<i64>,
 }
 
+/// Google 自 2026-06-18 起不再为个人账号（免费、AI Pro、AI Ultra）提供 Gemini CLI 服务。
+/// 查到这种账号时写进 `credential_message`，卡片和托盘按它显示本地化的说明；
+/// 凭据本身没坏，重新登录也没用，所以不记成登录过期。
+pub const GEMINI_CLI_DISCONTINUED: &str = "gemini_cli_discontinued";
+
 impl SubscriptionQuota {
+    pub(crate) fn gemini_cli_discontinued() -> Self {
+        let mut quota = Self::error(
+            "gemini",
+            CredentialStatus::Valid,
+            "Google 已停止为个人账号提供 Gemini CLI 服务 (Google no longer serves Gemini CLI to personal accounts)"
+                .to_string(),
+        );
+        quota.credential_message = Some(GEMINI_CLI_DISCONTINUED.to_string());
+        quota
+    }
+
+    pub(crate) fn is_gemini_cli_discontinued(&self) -> bool {
+        self.credential_message.as_deref() == Some(GEMINI_CLI_DISCONTINUED)
+    }
+
     pub(crate) fn not_found(tool: &str) -> Self {
         Self {
             tool: tool.to_string(),
@@ -93,6 +120,7 @@ impl SubscriptionQuota {
             extra_usage: None,
             reset_credits: None,
             credits_balance: None,
+            plan_name: None,
             error: None,
             queried_at: None,
         }
@@ -108,6 +136,7 @@ impl SubscriptionQuota {
             extra_usage: None,
             reset_credits: None,
             credits_balance: None,
+            plan_name: None,
             error: Some(message),
             queried_at: Some(now_millis()),
         }
@@ -408,9 +437,13 @@ pub const TIER_SEVEN_DAY_SONNET: &str = "seven_day_sonnet";
 pub const TIER_WEEKLY_LIMIT: &str = "weekly_limit";
 
 /// 月窗口 tier 名。火山方舟 Agent Plan / Coding Plan 有 5h / 周 / 月 三个展示
-/// 窗口（Kimi / MiniMax 只有 5h + 周），月窗口共用此标识；前端 `TIER_I18N_KEYS`
+/// 窗口，月窗口共用此标识；前端 `TIER_I18N_KEYS`
 /// 映射到 `subscription.monthly`。
 pub const TIER_MONTHLY: &str = "monthly";
+
+/// Kimi 新套餐的月总额度与月编程额度，分别展示，不能合并或当作周额度。
+pub const TIER_KIMI_MONTHLY_TOTAL: &str = "kimi_monthly_total";
+pub const TIER_KIMI_MONTHLY_CODE: &str = "kimi_monthly_code";
 
 /// Codex 免费方案的 30 天（月）滚动窗口 tier 名。付费方案的次要窗口是 7 天
 /// (`seven_day`)，免费方案则是 30 天。由 `window_seconds_to_tier_name` 产出、
@@ -511,6 +544,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
                         utilization: util,
                         resets_at: w.resets_at,
                         used_value_usd: None,
+                        pace_window: Default::default(),
                         max_value_usd: None,
                     });
                 }
@@ -531,6 +565,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
                         utilization: util,
                         resets_at: w.resets_at,
                         used_value_usd: None,
+                        pace_window: Default::default(),
                         max_value_usd: None,
                     });
                 }
@@ -577,6 +612,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
                 utilization: window.percent,
                 resets_at: window.resets_at,
                 used_value_usd: None,
+                pace_window: Default::default(),
                 max_value_usd: None,
             };
             if let Some(existing) = tiers.iter_mut().find(|t| t.name == tier_name) {
@@ -615,6 +651,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
         extra_usage,
         reset_credits: None,
         credits_balance: None,
+        plan_name: None,
         error: None,
         queried_at: Some(now_millis()),
     }
@@ -880,6 +917,46 @@ struct CodexUsageResponse {
     rate_limit: Option<CodexRateLimit>,
     /// 原样收下再挑字段：形状不对时只是不显示余额，不能让整份额度解析失败
     credits: Option<serde_json::Value>,
+    #[serde(default)]
+    plan_type: Option<String>,
+}
+
+/// `wham/usage` 的 `plan_type` → 套餐名，照 Codex 自己 `/status` 的叫法
+/// （codex-rs/tui/src/subscription.rs：`business` 在那里也叫 Enterprise）。认不出的首字母大写照写
+fn codex_plan_label(plan_type: &str) -> Option<String> {
+    let plan = plan_type.trim().to_ascii_lowercase();
+    let label = match plan.as_str() {
+        "" | "unknown" => return None,
+        "free" => "Free",
+        "go" => "Go",
+        "plus" => "Plus",
+        "prolite" => "Pro 100",
+        "pro" => "Pro 200",
+        "promax" => "Pro 500",
+        "team" | "self_serve_business_usage_based" => "Business",
+        "self_serve_business_prolite" => "Business Premium",
+        "edu" => "Edu",
+        "edu_plus" => "Edu Plus",
+        "edu_pro" => "Edu Pro",
+        p if p == "business" || p == "ent26" || p.starts_with("enterprise") => "Enterprise",
+        _ => return Some(title_case_words(&plan)),
+    };
+    Some(label.to_string())
+}
+
+/// `free_workspace` → `Free Workspace`
+pub(crate) fn title_case_words(raw: &str) -> String {
+    raw.split(['_', '-', ' '])
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `wham/usage` 的 `credits`：`{has_credits, unlimited, balance}`，balance 实测是字符串
@@ -1006,10 +1083,17 @@ pub(crate) async fn query_codex_quota(
     tool_label: &str,
     expired_message: &str,
 ) -> Result<SubscriptionQuota, String> {
-    let (quota, reset_credits) = tokio::join!(
-        query_codex_usage(access_token, account_id, tool_label, expired_message),
-        query_codex_reset_credits(access_token, account_id),
-    );
+    use crate::proxy::codex_quota_protection::{begin_quota_refresh, observe_quota};
+
+    let usage = async {
+        let start_revision = begin_quota_refresh();
+        let quota =
+            query_codex_usage(access_token, account_id, tool_label, expired_message).await?;
+        observe_quota(access_token, account_id, &quota, start_revision);
+        Ok::<_, String>(quota)
+    };
+    let (quota, reset_credits) =
+        tokio::join!(usage, query_codex_reset_credits(access_token, account_id));
     let mut quota = quota?;
     if quota.success {
         quota.reset_credits = reset_credits;
@@ -1017,7 +1101,7 @@ pub(crate) async fn query_codex_quota(
     Ok(quota)
 }
 
-async fn query_codex_usage(
+pub(crate) async fn query_codex_usage(
     access_token: &str,
     account_id: Option<&str>,
     tool_label: &str,
@@ -1097,6 +1181,7 @@ async fn query_codex_usage(
                         window.reset_at.and_then(unix_ts_to_iso)
                     },
                     used_value_usd: None,
+                    pace_window: Default::default(),
                     max_value_usd: None,
                 });
             }
@@ -1112,6 +1197,7 @@ async fn query_codex_usage(
         extra_usage: None,
         reset_credits: None,
         credits_balance: body.credits.as_ref().and_then(parse_codex_credits_balance),
+        plan_name: body.plan_type.as_deref().and_then(codex_plan_label),
         error: None,
         queried_at: Some(now_millis()),
     })
@@ -1403,6 +1489,42 @@ fn classify_gemini_model(model_id: &str) -> &str {
     }
 }
 
+/// loadCodeAssist 说这个客户端已不服务这个账号：没有当前档位，且不可用的档位里写着
+/// `UNSUPPORTED_CLIENT`（个人账号停服后就是这样）。有当前档位的企业账号不算。
+fn gemini_client_unsupported(load_raw: &[u8]) -> bool {
+    let Ok(body) = serde_json::from_slice::<serde_json::Value>(load_raw) else {
+        return false;
+    };
+    let has_tier = |key: &str| body.get(key).is_some_and(|tier| !tier.is_null());
+    if has_tier("currentTier") || has_tier("paidTier") {
+        return false;
+    }
+    body.get("ineligibleTiers")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|tiers| {
+            tiers.iter().any(|tier| {
+                tier.get("reasonCode").and_then(serde_json::Value::as_str)
+                    == Some("UNSUPPORTED_CLIENT")
+            })
+        })
+}
+
+/// retrieveUserQuota 的 403 是「这个账号没有该产品的许可」（`SUBSCRIPTION_REQUIRED`），
+/// 而不是凭据失效：重新登录解决不了。
+fn gemini_subscription_required(body: &str) -> bool {
+    let Ok(body) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    body.pointer("/error/details")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|details| {
+            details.iter().any(|detail| {
+                detail.get("reason").and_then(serde_json::Value::as_str)
+                    == Some("SUBSCRIPTION_REQUIRED")
+            })
+        })
+}
+
 /// 查询 Gemini 官方订阅额度
 ///
 /// 两步 API 调用：
@@ -1465,6 +1587,10 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
         }
     };
 
+    if gemini_client_unsupported(&load_raw) {
+        return Ok(SubscriptionQuota::gemini_cli_discontinued());
+    }
+
     let project_id = load_body
         .cloudaicompanion_project
         .as_ref()
@@ -1491,9 +1617,7 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
     };
 
     let quota_status = quota_resp.status();
-    if quota_status == reqwest::StatusCode::UNAUTHORIZED
-        || quota_status == reqwest::StatusCode::FORBIDDEN
-    {
+    if quota_status == reqwest::StatusCode::UNAUTHORIZED {
         return Ok(SubscriptionQuota::error(
             "gemini",
             CredentialStatus::Expired,
@@ -1502,6 +1626,16 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
     }
     if !quota_status.is_success() {
         let body = quota_resp.text().await.unwrap_or_default();
+        if quota_status == reqwest::StatusCode::FORBIDDEN {
+            if gemini_subscription_required(&body) {
+                return Ok(SubscriptionQuota::gemini_cli_discontinued());
+            }
+            return Ok(SubscriptionQuota::error(
+                "gemini",
+                CredentialStatus::Expired,
+                format!("Authentication failed (HTTP {quota_status})."),
+            ));
+        }
         return Ok(SubscriptionQuota::error(
             "gemini",
             CredentialStatus::Valid,
@@ -1562,6 +1696,7 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
             utilization: (1.0 - remaining) * 100.0,
             resets_at: reset_time,
             used_value_usd: None,
+            pace_window: Default::default(),
             max_value_usd: None,
         })
         .collect();
@@ -1577,6 +1712,7 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
         extra_usage: None,
         reset_credits: None,
         credits_balance: None,
+        plan_name: crate::services::code_assist_plan::code_assist_plan(&load_raw),
         error: None,
         queried_at: Some(now_millis()),
     })
@@ -1664,10 +1800,7 @@ pub async fn get_claude_account_quota(
         return Ok(with_plan(direct));
     }
 
-    let account_uuid = account
-        .split_once(':')
-        .map_or(account.as_str(), |(uuid, _)| uuid)
-        .to_string();
+    let account_uuid = account_uuid_of(&account).to_string();
     let profile = slot.global_config();
     let config_dir = match &slot {
         snapshot::store::Slot::Default { .. } => None,
@@ -1688,6 +1821,34 @@ pub async fn get_claude_account_quota(
         cached,
         now_millis(),
     )))
+}
+
+/// 跟随本地登录的 Claude 官方卡：按 `~/.claude` 现在的登录查额度。令牌过期了（几个小时没用
+/// Claude Code 就会这样）和绑号卡一样，在默认槽位里跑一次 `claude -p /usage`，读它缓存的额度。
+async fn get_local_claude_quota() -> Result<SubscriptionQuota, String> {
+    use crate::services::claude_account::{snapshot, usage};
+
+    let direct = claude_quota_from(read_claude_credentials()).await?;
+    // 改了配置目录时登录不一定在 ~/.claude，在那里跑会拿到别的号的额度
+    if !needs_cli_usage(&direct)
+        || crate::settings::get_override_dir(&crate::app_config::AppType::Claude).is_some()
+    {
+        return Ok(direct);
+    }
+    let cached = tokio::task::spawn_blocking(|| {
+        let slot = snapshot::store::Slot::default_slot();
+        let account = snapshot::default_owner(&slot)?;
+        usage::refresh_via_cli(&account, None);
+        usage::read_cached(&slot.global_config(), account_uuid_of(&account))
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(account_quota_with_cache(direct, cached, now_millis()))
+}
+
+/// 账号 key（`<accountUuid>:<organizationUuid>`）里的 `accountUuid`。
+fn account_uuid_of(account: &str) -> &str {
+    account.split_once(':').map_or(account, |(uuid, _)| uuid)
 }
 
 /// 绑号卡的额度，带上这个号的套餐（凭据里记的；读不到时缺省）。
@@ -1741,7 +1902,7 @@ fn account_quota_with_cache(
 /// 否则一次网络抖动会被误报成确定性的凭据过期。
 pub async fn get_subscription_quota(tool: &str) -> Result<SubscriptionQuota, String> {
     match tool {
-        "claude" => claude_quota_from(read_claude_credentials()).await,
+        "claude" => get_local_claude_quota().await,
         "codex" => {
             let (token, account_id, status, message) = read_codex_credentials();
 
@@ -1804,7 +1965,8 @@ pub async fn get_subscription_quota(tool: &str) -> Result<SubscriptionQuota, Str
                     // 刷新失败，尝试用旧 token
                     if let Some(ref token) = token {
                         let result = query_gemini_quota(token).await?;
-                        if result.success {
+                        // 停服不是登录问题，别被下面改写成「登录已过期」
+                        if result.success || result.is_gemini_cli_discontinued() {
                             return Ok(result);
                         }
                     }
@@ -1838,6 +2000,43 @@ fn now_millis() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 2026-12 个人账号（停服后）loadCodeAssist 的真实结构（文案有删节）
+    const PERSONAL_LOAD_CODE_ASSIST: &str = r#"{
+      "allowedTiers": [{"id": "standard-tier", "name": "Gemini Code Assist", "isDefault": true}],
+      "ineligibleTiers": [{"reasonCode": "UNSUPPORTED_CLIENT", "reasonMessage": "This client is no longer supported ...", "tierId": "free-tier"}],
+      "isWorkspaceUser": false
+    }"#;
+
+    #[test]
+    fn personal_account_after_shutdown_is_discontinued_not_expired() {
+        assert!(gemini_client_unsupported(
+            PERSONAL_LOAD_CODE_ASSIST.as_bytes()
+        ));
+        let quota = SubscriptionQuota::gemini_cli_discontinued();
+        assert!(quota.is_gemini_cli_discontinued());
+        assert!(!quota.success);
+        assert!(matches!(quota.credential_status, CredentialStatus::Valid));
+    }
+
+    #[test]
+    fn account_with_a_current_tier_is_still_supported() {
+        let body = r#"{"currentTier": {"id": "standard-tier", "name": "Gemini Code Assist"},
+          "ineligibleTiers": [{"reasonCode": "UNSUPPORTED_CLIENT", "tierId": "free-tier"}]}"#;
+        assert!(!gemini_client_unsupported(body.as_bytes()));
+        assert!(!gemini_client_unsupported(b"{}"));
+        assert!(!gemini_client_unsupported(b"not json"));
+    }
+
+    #[test]
+    fn only_subscription_required_403_means_discontinued() {
+        let body = r#"{"error": {"code": 403, "status": "PERMISSION_DENIED", "details": [
+          {"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "SUBSCRIPTION_REQUIRED"}]}}"#;
+        assert!(gemini_subscription_required(body));
+        let other = r#"{"error": {"code": 403, "details": [{"reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"#;
+        assert!(!gemini_subscription_required(other));
+        assert!(!gemini_subscription_required(""));
+    }
 
     // ── 绑号卡额度：令牌过期时才借 Claude Code 的缓存，太旧的缓存不用 ──
 
@@ -1910,6 +2109,13 @@ mod tests {
 
         let none = account_quota_with_cache(expired_quota(), None, now);
         assert!(!none.success);
+    }
+
+    #[test]
+    fn account_uuid_is_the_part_before_the_organization() {
+        assert_eq!(account_uuid_of("acc-1:org-1"), "acc-1");
+        assert_eq!(account_uuid_of("acc-1:"), "acc-1");
+        assert_eq!(account_uuid_of("acc-1"), "acc-1");
     }
 
     #[cfg(target_os = "macos")]
@@ -2065,6 +2271,37 @@ mod tests {
         .unwrap();
         assert!(quota.reset_credits.is_none());
         assert!(quota.credits_balance.is_none());
+    }
+
+    #[test]
+    fn codex_plan_label_follows_codex_status_names() {
+        let label = |raw: &str| {
+            let body: CodexUsageResponse = serde_json::from_str(raw).unwrap();
+            body.plan_type.as_deref().and_then(codex_plan_label)
+        };
+        assert_eq!(label(r#"{"plan_type":"pro"}"#).as_deref(), Some("Pro 200"));
+        assert_eq!(
+            label(r#"{"plan_type":"prolite"}"#).as_deref(),
+            Some("Pro 100")
+        );
+        assert_eq!(
+            label(r#"{"plan_type":"team"}"#).as_deref(),
+            Some("Business")
+        );
+        assert_eq!(
+            label(r#"{"plan_type":"business"}"#).as_deref(),
+            Some("Enterprise")
+        );
+        assert_eq!(
+            label(r#"{"plan_type":"enterprise_cbp_usage_based"}"#).as_deref(),
+            Some("Enterprise")
+        );
+        assert_eq!(
+            label(r#"{"plan_type":"free_workspace"}"#).as_deref(),
+            Some("Free Workspace")
+        );
+        assert_eq!(label(r#"{"plan_type":"unknown"}"#), None);
+        assert_eq!(label(r#"{"rate_limit":null}"#), None);
     }
 
     #[test]

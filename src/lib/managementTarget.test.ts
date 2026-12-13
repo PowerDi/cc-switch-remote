@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   getManagementTargetKey,
   isRemoteSafeView,
+  isRemoteAppSupported,
   shouldReadLocalLiveConfig,
 } from "@/lib/managementTarget";
 import type { ManagementTarget } from "@/lib/api";
@@ -40,4 +41,23 @@ describe("management target helpers", () => {
     expect(isRemoteSafeView("sessions")).toBe(true);
     expect(isRemoteSafeView("workspace")).toBe(false);
   });
+});
+
+it("keeps unverified apps and the desktop plugin manager out of remote management", () => {
+  expect(isRemoteSafeView("plugins")).toBe(false);
+  for (const app of [
+    "dsh",
+    "copilot",
+    "codebuddy",
+    "qoder",
+    "workbuddy",
+    "zcode",
+    "claude-desktop",
+    "agy",
+    "kimi",
+  ] as const)
+    expect(isRemoteAppSupported(app, true)).toBe(false);
+  expect(isRemoteAppSupported("omp", false)).toBe(false);
+  expect(isRemoteAppSupported("omp", true)).toBe(true);
+  expect(isRemoteAppSupported("codex", false)).toBe(true);
 });

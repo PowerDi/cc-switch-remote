@@ -3,9 +3,24 @@
 #[path = "../agy_config.rs"]
 #[cfg(not(feature = "desktop"))]
 mod agy_config;
+#[path = "../codebuddy_config.rs"]
+#[cfg(not(feature = "desktop"))]
+mod codebuddy_config;
 #[path = "../codex_rollout_file.rs"]
 #[cfg(not(feature = "desktop"))]
 mod codex_rollout_file;
+#[path = "../copilot_config.rs"]
+#[cfg(not(feature = "desktop"))]
+mod copilot_config;
+#[path = "../copilot_vscode.rs"]
+#[cfg(not(feature = "desktop"))]
+mod copilot_vscode;
+#[path = "../dsh_config.rs"]
+#[cfg(not(feature = "desktop"))]
+mod dsh_config;
+#[path = "../grok_auth.rs"]
+#[cfg(not(feature = "desktop"))]
+mod grok_auth;
 #[path = "../kimi_config.rs"]
 #[cfg(not(feature = "desktop"))]
 mod kimi_config;
@@ -15,6 +30,27 @@ mod kimi_session;
 #[path = "../omp_config.rs"]
 #[cfg(not(feature = "desktop"))]
 mod omp_config;
+#[path = "../provider_kind.rs"]
+#[cfg(not(feature = "desktop"))]
+mod provider_kind;
+#[path = "../qoder_accounts.rs"]
+#[cfg(not(feature = "desktop"))]
+mod qoder_accounts;
+#[path = "../qoder_config.rs"]
+#[cfg(not(feature = "desktop"))]
+mod qoder_config;
+#[path = "../qoder_models.rs"]
+#[cfg(not(feature = "desktop"))]
+mod qoder_models;
+#[path = "../sync_utils.rs"]
+#[cfg(not(feature = "desktop"))]
+mod sync_utils;
+#[path = "../workbuddy_config.rs"]
+#[cfg(not(feature = "desktop"))]
+mod workbuddy_config;
+#[path = "../zcode_config.rs"]
+#[cfg(not(feature = "desktop"))]
+mod zcode_config;
 
 #[path = "../app_config.rs"]
 #[cfg(not(feature = "desktop"))]
@@ -333,7 +369,7 @@ mod app_store {
     }
 
     fn default_app_config_dir() -> PathBuf {
-        helper_home_dir().join(".cc-switch-remote")
+        crate::config::device_state_dir()
     }
 
     fn helper_home_dir() -> PathBuf {
@@ -380,8 +416,7 @@ pub use error::AppError;
 #[cfg(not(feature = "desktop"))]
 pub use mcp::{
     import_from_claude, import_from_codex, import_from_gemini, remove_server_from_claude,
-    remove_server_from_codex, remove_server_from_gemini, sync_enabled_to_claude,
-    sync_enabled_to_codex, sync_enabled_to_gemini, sync_single_server_to_claude,
+    remove_server_from_codex, remove_server_from_gemini, sync_single_server_to_claude,
     sync_single_server_to_codex, sync_single_server_to_gemini,
 };
 #[cfg(not(feature = "desktop"))]

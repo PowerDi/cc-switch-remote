@@ -88,9 +88,8 @@ describe("CodexStaleClientsNotice", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "common.close" }));
     await waitFor(() => expect(acknowledged).toBe(1));
-    // Fork：只刷新当前管理目标的供应商列表
     expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["providers", "codex", "local"],
+      queryKey: ["providers", "codex"],
     });
   });
 

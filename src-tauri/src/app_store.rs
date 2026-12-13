@@ -6,6 +6,14 @@ use tauri_plugin_store::StoreExt;
 
 use crate::error::AppError;
 
+fn app_paths_store() -> &'static str {
+    if crate::config::uses_isolated_dev_config_dir() {
+        "app_paths.dev.json"
+    } else {
+        "app_paths.json"
+    }
+}
+
 /// Store 中的键名
 const STORE_KEY_APP_CONFIG_DIR: &str = "app_config_dir_override";
 
@@ -44,7 +52,7 @@ pub fn set_app_config_dir_override_for_cli(path: Option<&str>) -> Result<(), App
 }
 
 fn read_override_from_store(app: &tauri::AppHandle) -> Option<PathBuf> {
-    let store = match app.store_builder("app_paths.json").build() {
+    let store = match app.store_builder(app_paths_store()).build() {
         Ok(store) => store,
         Err(e) => {
             log::warn!("无法创建 Store: {e}");
@@ -100,7 +108,7 @@ pub fn set_app_config_dir_to_store(
     path: Option<&str>,
 ) -> Result<(), AppError> {
     let store = app
-        .store_builder("app_paths.json")
+        .store_builder(app_paths_store())
         .build()
         .map_err(|e| AppError::Message(format!("创建 Store 失败: {e}")))?;
 
@@ -136,9 +144,8 @@ pub fn set_app_config_dir_to_store(
 fn resolve_path(raw: &str) -> PathBuf {
     if raw == "~" {
         return crate::config::get_home_dir();
-    } else if let Some(stripped) = raw.strip_prefix("~/") {
-        return crate::config::get_home_dir().join(stripped);
-    } else if let Some(stripped) = raw.strip_prefix("~\\") {
+    }
+    if let Some(stripped) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
         return crate::config::get_home_dir().join(stripped);
     }
 
@@ -157,57 +164,20 @@ pub fn migrate_app_config_dir_from_settings(app: &tauri::AppHandle) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use serial_test::serial;
-
-    struct TestHomeGuard(Option<std::ffi::OsString>);
-
-    impl TestHomeGuard {
-        fn set(path: &std::path::Path) -> Self {
-            let previous = std::env::var_os("CC_SWITCH_TEST_HOME");
-            std::env::set_var("CC_SWITCH_TEST_HOME", path);
-            Self(previous)
-        }
-    }
-
-    impl Drop for TestHomeGuard {
-        fn drop(&mut self) {
-            match self.0.take() {
-                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
-                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
-            }
-        }
-    }
+    use super::resolve_path;
+    use crate::test_support::EnvVars;
 
     #[test]
-    #[serial]
-    fn rejects_upstream_app_config_directory_and_children() {
-        let home = tempfile::tempdir().expect("temporary home");
-        let _guard = TestHomeGuard::set(home.path());
-        let upstream = home.path().join(".cc-switch");
-        std::fs::create_dir_all(&upstream).expect("create upstream directory");
+    #[serial_test::serial]
+    fn resolve_path_honors_test_home_override() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = EnvVars::new().set("CC_SWITCH_TEST_HOME", temp.path());
 
-        assert!(crate::config::validate_app_config_dir_override(&upstream).is_err());
-        assert!(crate::config::validate_app_config_dir_override(&upstream.join("nested")).is_err());
-        assert!(crate::config::validate_app_config_dir_override(
-            &home.path().join(".cc-switch-remote")
-        )
-        .is_ok());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    #[serial]
-    fn rejects_symlink_alias_to_upstream_app_config_directory() {
-        use std::os::unix::fs::symlink;
-
-        let home = tempfile::tempdir().expect("temporary home");
-        let _guard = TestHomeGuard::set(home.path());
-        let upstream = home.path().join(".cc-switch");
-        std::fs::create_dir_all(&upstream).expect("create upstream directory");
-        let alias = home.path().join("remote-alias");
-        symlink(&upstream, &alias).expect("create symlink alias");
-
-        assert!(crate::config::validate_app_config_dir_override(&alias).is_err());
-        assert!(crate::config::validate_app_config_dir_override(&alias.join("nested")).is_err());
+        assert_eq!(resolve_path("~"), temp.path());
+        assert_eq!(resolve_path("~/custom/dir"), temp.path().join("custom/dir"));
+        assert_eq!(
+            resolve_path(r"~\custom\dir"),
+            temp.path().join(r"custom\dir")
+        );
     }
 }

@@ -1,3 +1,4 @@
+import { isRemoteAppSupported } from "@/lib/managementTarget";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { AppId } from "@/lib/api/types";
@@ -29,11 +30,7 @@ export function useVisibleAppIds<T extends AppId>(
     return appIds.filter(
       (app) =>
         visible[app] &&
-        (target.type === "local" ||
-          (app !== "claude-desktop" &&
-            app !== "agy" &&
-            app !== "kimi" &&
-            (app !== "omp" || ompSupported))),
+        (target.type === "local" || isRemoteAppSupported(app, ompSupported)),
     );
   }, [appIds, visibleApps, target.type, ompSupported]);
 }
