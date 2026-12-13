@@ -8,7 +8,7 @@
     "releaseTag": "remote-v4.0.52-r1",
     "packageVersion": "4.0.52-remote.1",
     "status": "unreleased",
-    "releaseReady": false,
+    "releaseReady": true,
     "notesFile": "docs/release-notes/remote-v4.0.52-r1-remote-zh.md"
   },
   "migration": {
@@ -21,8 +21,8 @@
   },
   "upgradeValidation": {
     "manualClientMigration": "manual-migration-approved",
-    "futureUpdaterContract": "pending",
-    "installerContract": "pending",
+    "futureUpdaterContract": "contract-reviewed",
+    "installerContract": "contract-reviewed",
     "realInstallValidation": "not-performed"
   },
   "history": [
