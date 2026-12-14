@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { renderWithQueryClient as render } from "../utils/testQueryClient";
+import { screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AuthSettingsPanel } from "@/components/providers/AuthSettingsPanel";
 import type { ManagementTarget } from "@/lib/api";

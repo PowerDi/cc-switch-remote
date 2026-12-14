@@ -107,7 +107,7 @@ describe("DeepLinkImportDialog", () => {
       );
       function LiveState() {
         const ids = useQuery({
-          queryKey: ["opencodeLiveProviderIds"],
+          queryKey: ["opencodeLiveProviderIds", "local"],
           queryFn: readLiveIds,
         });
         const runtimeModels = useQuery({

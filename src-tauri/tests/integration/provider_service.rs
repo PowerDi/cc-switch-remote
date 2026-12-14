@@ -2177,7 +2177,7 @@ wire_api = "responses"
     let state = create_test_state_with_config(&config).expect("create test state");
     futures::executor::block_on(
         state.db.save_live_backup(
-            "codex",
+            &AppType::Codex,
             &serde_json::to_string(&json!({
                 "auth": oauth_auth,
                 "config": old_provider_config
@@ -2187,7 +2187,7 @@ wire_api = "responses"
     )
     .expect("seed Codex live backup");
     let mut app_proxy_config =
-        futures::executor::block_on(state.db.get_proxy_config_for_app("codex"))
+        futures::executor::block_on(state.db.get_proxy_config_for_app(&AppType::Codex))
             .expect("get Codex proxy config");
     app_proxy_config.enabled = true;
     futures::executor::block_on(state.db.update_proxy_config_for_app(app_proxy_config))
@@ -3886,7 +3886,7 @@ fn grok_follow_cli_card_drops_the_stash_when_cli_is_already_back() {
     let home = ensure_test_home();
 
     let (auth_path, auth) = write_grok_auth("native-user");
-    let stash_path = home.join(".cc-switch").join("grok-login-stash.json");
+    let stash_path = home.join(".cc-switch-remote").join("grok-login-stash.json");
     std::fs::create_dir_all(stash_path.parent().unwrap()).unwrap();
     std::fs::write(
         &stash_path,
@@ -3930,7 +3930,7 @@ fn grok_bound_card_leaves_auth_alone_when_cli_already_uses_the_account() {
 
     assert_eq!(std::fs::read(&auth_path).unwrap(), auth);
     assert!(!home
-        .join(".cc-switch")
+        .join(".cc-switch-remote")
         .join("grok-login-stash.json")
         .exists());
 }
@@ -3990,7 +3990,7 @@ fn grok_editor_unbinding_current_card_restores_cli_login() {
         .unwrap(),
     )
     .unwrap();
-    let stash_path = home.join(".cc-switch").join("grok-login-stash.json");
+    let stash_path = home.join(".cc-switch-remote").join("grok-login-stash.json");
     std::fs::create_dir_all(stash_path.parent().unwrap()).unwrap();
     std::fs::write(
         &stash_path,

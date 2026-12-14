@@ -727,7 +727,11 @@ fn routing_runtime_stop_exits_modes_and_keeps_app_routing_configs() {
         runtime.block_on(async {
             for app_type in ["claude", "codex", "gemini", "grokbuild"] {
                 let mut config = db
-                    .get_proxy_config_for_app(app_type)
+                    .get_proxy_config_for_app(
+                        &app_type
+                            .parse::<cc_switch_lib::AppType>()
+                            .expect("valid app"),
+                    )
                     .await
                     .expect("get app proxy config");
                 config.enabled = true;
@@ -1199,7 +1203,7 @@ fn providers_update_preserves_existing_secret_when_payload_contains_redacted_sen
 
         let stored = cc_switch_lib::Database::init()
             .expect("database")
-            .get_provider_by_id("remote-provider", "claude")
+            .get_provider_by_id("remote-provider", &cc_switch_lib::AppType::Claude)
             .expect("load provider")
             .expect("stored provider");
         let stored_token = stored.settings_config["env"]["ANTHROPIC_AUTH_TOKEN"]
