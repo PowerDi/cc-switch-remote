@@ -5,11 +5,10 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
-const copilotGetUsageForAccount = vi.hoisted(() => vi.fn());
+const copilotGetUsageForTarget = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/api/copilot", () => ({
-  copilotGetUsage: vi.fn(),
-  copilotGetUsageForAccount,
+  copilotGetUsageForTarget,
 }));
 
 import {
@@ -43,7 +42,7 @@ const t = ((key: string, params?: Record<string, unknown>) =>
 describe("useCopilotQuota", () => {
   it("marks Free's Credits as not included and keeps its capped quotas", async () => {
     // 真实 Free 号的响应：Credits 总额 0、has_quota=false；补全 2000、聊天 200
-    copilotGetUsageForAccount.mockResolvedValue({
+    copilotGetUsageForTarget.mockResolvedValue({
       copilot_plan: "individual",
       access_type_sku: "free_limited_copilot",
       quota_reset_date: "2026-12-01",
@@ -59,6 +58,9 @@ describe("useCopilotQuota", () => {
     });
     await waitFor(() => expect(result.current.data).toBeDefined());
 
+    expect(copilotGetUsageForTarget).toHaveBeenCalledWith("acc-free", {
+      type: "local",
+    });
     expect(result.current.data!.plan).toBe("Free");
     const tiers = result.current.data!.tiers;
     expect(tiers.map((tier) => [tier.name, tier.included])).toEqual([
@@ -74,7 +76,7 @@ describe("useCopilotQuota", () => {
   });
 
   it("drops a zero-entitlement quota when the response has no has_quota", async () => {
-    copilotGetUsageForAccount.mockResolvedValue({
+    copilotGetUsageForTarget.mockResolvedValue({
       copilot_plan: "individual",
       quota_reset_date: "2026-12-01",
       quota_snapshots: {
@@ -100,7 +102,7 @@ describe("useCopilotQuota", () => {
   });
 
   it("only keeps premium requests on paid plans", async () => {
-    copilotGetUsageForAccount.mockResolvedValue({
+    copilotGetUsageForTarget.mockResolvedValue({
       copilot_plan: "individual_max",
       quota_reset_date: "2026-12-01",
       quota_snapshots: {

@@ -363,6 +363,7 @@ describe("PromptPanel", () => {
         "claude",
         "second-record",
         original,
+        { type: "local" },
       ),
     );
   });
@@ -398,6 +399,7 @@ describe("PromptPanel", () => {
       expect(promptsApi.enablePrompt).toHaveBeenCalledWith(
         "hermes",
         "record-index-47",
+        { type: "local" },
       ),
     );
   });
@@ -430,6 +432,7 @@ describe("PromptPanel", () => {
       expect(promptsApi.enablePrompt).toHaveBeenCalledWith(
         "claude",
         "record-index-47",
+        { type: "local" },
       ),
     );
   });
@@ -482,6 +485,7 @@ describe("PromptPanel", () => {
       expect(promptsApi.deletePrompt).toHaveBeenCalledWith(
         "grokbuild",
         "imported-1",
+        { type: "local" },
       ),
     );
   });
@@ -542,6 +546,7 @@ describe("PromptPanel", () => {
           content: "Prepare the release notes.",
           enabled: false,
         }),
+        { type: "local" },
       ),
     );
     expect(promptsApi.upsertPrompt).toHaveBeenCalledTimes(1);

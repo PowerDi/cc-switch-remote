@@ -82,6 +82,9 @@ function renderSection(ui: React.ReactElement) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  // Keep quota checks manual while exercising the account removal lock.
+  client.setQueryData(["settings"], { officialQuotaManualOnly: true });
+  client.setQueryDefaults(["settings"], { staleTime: Infinity });
   return render(
     <QueryClientProvider client={client}>{ui}</QueryClientProvider>,
   );

@@ -1,3 +1,9 @@
+import {
+  invalidateAgyLoginCaches,
+  invalidateClaudeOfficialLoginCaches,
+  invalidateGrokCliLoginCaches,
+} from "@/lib/query/subscription";
+import { refreshAdditiveLiveState as refreshLocalLiveState } from "@/lib/query/additiveLiveState";
 import { isOfficialAccount } from "@/utils/providerCapabilities";
 import {
   COPILOT_PROVIDER_ID_MAX,
@@ -766,14 +772,21 @@ function App() {
             await queryClient.invalidateQueries({
               queryKey: ["providers", event.appType],
             });
-            if (event.appType === "pi") {
-              await invalidatePiProviderCaches(queryClient);
-            }
+            // 托盘里添加累加式应用的供应商时，主界面的「已添加」也要跟上
+            await refreshLocalLiveState(queryClient, event.appType);
             if (event.appType === "claude") {
               // 托盘切卡、应用项目同样可能把默认登录收成新账号
-              await queryClient.invalidateQueries({
-                queryKey: ["managed-auth-status", "claude_official"],
+              await invalidateClaudeOfficialLoginCaches(queryClient);
+            }
+            if (event.appType === "agy") {
+              // 托盘切卡同样可能切换 Antigravity 网关或绑定账号；只等快速的登录状态，额度后台异步刷新
+              await invalidateAgyLoginCaches(queryClient, {
+                awaitQuota: false,
               });
+            }
+            if (event.appType === "grokbuild") {
+              // 托盘切卡同样可能把 Grok CLI 原登录收成新账号、换成绑定的号
+              await invalidateGrokCliLoginCaches(queryClient);
             }
             // 切换会顺带刷新托管 ChatGPT 账号的令牌（托盘切换也一样）：
             // 重查停在失败上的账号额度，免得主界面一直显示旧的「登录过期」

@@ -223,12 +223,22 @@ export async function invalidateClaudeOfficialLoginCaches(
 export async function invalidateManagedAuthQuotaCaches(
   queryClient: QueryClient,
   authProvider: ManagedAuthProvider,
-  options?: { accountId?: string; allAccounts?: boolean },
+  options?: {
+    accountId?: string;
+    allAccounts?: boolean;
+    target?: ManagementTarget;
+  },
 ) {
   const statusKeys: Array<readonly unknown[]> = [];
   const quotaKeys: Array<readonly unknown[]> = [];
   const accountId = options?.accountId?.trim();
   const allAccounts = options?.allAccounts === true;
+  const target = options?.target ?? { type: "local" };
+  const scoped =
+    authProvider === "codex_oauth" ||
+    authProvider === "github_copilot" ||
+    authProvider === "xai_oauth";
+  if (target.type === "remote" && !scoped) return;
 
   if (authProvider === "agy_oauth") {
     const resetKeys: Array<readonly unknown[]> = [
@@ -257,26 +267,15 @@ export async function invalidateManagedAuthQuotaCaches(
     return;
   }
 
-  if (authProvider === "codex_oauth") {
-    quotaKeys.push(["codex_oauth", "quota", "default"]);
+  if (scoped) {
+    const service =
+      authProvider === "github_copilot" ? "copilot" : authProvider;
+    const prefix = [service, "quota", targetKey(target)];
     if (allAccounts) {
-      quotaKeys.push(["codex_oauth", "quota"]);
-    } else if (accountId) {
-      quotaKeys.push(["codex_oauth", "quota", accountId]);
-    }
-  } else if (authProvider === "github_copilot") {
-    quotaKeys.push(["copilot", "quota", "default"]);
-    if (allAccounts) {
-      quotaKeys.push(["copilot", "quota"]);
-    } else if (accountId) {
-      quotaKeys.push(["copilot", "quota", accountId]);
-    }
-  } else if (authProvider === "xai_oauth") {
-    quotaKeys.push(["xai_oauth", "quota", "default"]);
-    if (allAccounts) {
-      quotaKeys.push(["xai_oauth", "quota"]);
-    } else if (accountId) {
-      quotaKeys.push(["xai_oauth", "quota", accountId]);
+      quotaKeys.push(prefix);
+    } else {
+      quotaKeys.push([...prefix, "default"]);
+      if (accountId) quotaKeys.push([...prefix, accountId]);
     }
   } else if (authProvider === "claude_official") {
     statusKeys.push(["claude_official", "default_plan"]);

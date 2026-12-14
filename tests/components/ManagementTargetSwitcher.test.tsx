@@ -34,7 +34,7 @@ describe("ManagementTargetSwitcher", () => {
       "inline-flex",
       "rounded-control",
       "text-fg-2",
-      "h-7",
+      "h-control-sm",
     );
     expect(switcher).toHaveTextContent("本地");
     expect(switcher).not.toHaveTextContent("生产服务器");
@@ -68,6 +68,10 @@ describe("ManagementTargetSwitcher", () => {
 
     const switcher = screen.getByRole("button", { name: "管理目标" });
     expect(switcher).toHaveTextContent("生产服务器");
-    expect(switcher).toHaveClass("inline-flex", "rounded-control", "h-7");
+    expect(switcher).toHaveClass(
+      "inline-flex",
+      "rounded-control",
+      "h-control-sm",
+    );
   });
 });

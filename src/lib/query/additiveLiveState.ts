@@ -19,14 +19,16 @@ export async function refreshAdditiveLiveState(
   } else if (app === "opencode") {
     await Promise.all([
       queryClient.invalidateQueries({
-        queryKey: ["opencodeLiveProviderIds"],
-      }),
-      queryClient.invalidateQueries({ queryKey: ["opencodeDefaultModel"] }),
-      queryClient.invalidateQueries({
-        queryKey: ["omo", "current-provider-id"],
+        queryKey: ["opencodeLiveProviderIds", "local"],
       }),
       queryClient.invalidateQueries({
-        queryKey: ["omo-slim", "current-provider-id"],
+        queryKey: ["opencodeDefaultModel", "local"],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["omo", "current-provider-id", "local"],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ["omo-slim", "current-provider-id", "local"],
       }),
     ]);
   } else if (app === "openclaw") {
@@ -34,8 +36,12 @@ export async function refreshAdditiveLiveState(
       queryClient.invalidateQueries({
         queryKey: openclawKeys.liveProviderIds("local"),
       }),
-      queryClient.invalidateQueries({ queryKey: openclawKeys.defaultModel }),
-      queryClient.invalidateQueries({ queryKey: openclawKeys.health }),
+      queryClient.invalidateQueries({
+        queryKey: [...openclawKeys.defaultModel, "local"],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: [...openclawKeys.health, "local"],
+      }),
     ]);
   } else if (app === "hermes") {
     await Promise.all([
@@ -49,6 +55,8 @@ export async function refreshAdditiveLiveState(
   } else if (app === "zcode") {
     await invalidateZcodeProviderCaches(queryClient);
   } else if (appHas(app, "additive")) {
-    await queryClient.invalidateQueries({ queryKey: ["providers", app] });
+    await queryClient.invalidateQueries({
+      queryKey: ["providers", app, "local"],
+    });
   }
 }

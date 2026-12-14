@@ -51,7 +51,6 @@ use crate::proxy::providers::copilot_auth::{CopilotAuthError, CopilotAuthManager
 use crate::proxy::providers::copilot_model_map::{
     transport_for, CopilotProtocol, CopilotTransport, ResolvedCopilotModel,
 };
-use crate::proxy::providers::xai_oauth_auth::XaiOAuthManager;
 use crate::{
     app_config::AppType,
     provider::{CodexCopilotApiFormat, LocalProxyRequestOverrides, Provider},

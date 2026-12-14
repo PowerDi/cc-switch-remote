@@ -2,7 +2,9 @@ import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import { authApi, remoteApi, settingsApi } from "@/lib/api";
+import { authApi, remoteApi } from "@/lib/api";
+import { deliverLoginLink } from "@/lib/authLoginLink";
+import { invalidateManagedAuthQuotaCaches } from "@/lib/query/subscription";
 import { CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR } from "@/lib/api/auth";
 import type { CodexLoginMethod } from "@/lib/api/auth";
 import { copyText } from "@/lib/clipboard";
@@ -181,6 +183,7 @@ export function useManagedAuth(
         !activeDeviceCode ||
         (authProvider !== "codex_oauth" &&
           authProvider !== "agy_oauth" &&
+          authProvider !== "codebuddy_oauth" &&
           authProvider !== "claude_official")
       )
         return true;
@@ -261,15 +264,13 @@ export function useManagedAuth(
       setPollingState("polling");
       setError(null);
 
-      // Browser login has no verification code; leave the clipboard untouched.
-      const browserFlow = !response.user_code;
-      if (!browserFlow) {
-        try {
-          await copyText(response.user_code);
-        } catch (e) {
-          console.debug("[ManagedAuth] Failed to copy user code:", e);
-        }
-      }
+      // CodeBuddy opens a terminal without a URL. Remote login never launches
+      // the local browser, and copying a link must not overwrite it with a code.
+      const linkOnly =
+        target.type === "local" &&
+        !response.browser_opened &&
+        response.verification_uri &&
+        (await deliverLoginLink(response.verification_uri, t)).linkOnly;
       if (
         !isCurrentGeneration(requestGeneration) ||
         request.generation !== flowGenerationRef.current
@@ -277,13 +278,13 @@ export function useManagedAuth(
         return;
       }
 
-      // Device-code login can be completed in a browser, but only the local
-      // target may launch one. Remote users retain the verification URL in UI.
-      if (target.type === "local" && !response.browser_opened) {
+      // Browser login has no verification code; leave the clipboard untouched.
+      const browserFlow = !response.user_code;
+      if (!browserFlow && !linkOnly) {
         try {
-          await settingsApi.openExternal(response.verification_uri);
+          await copyText(response.user_code);
         } catch (e) {
-          console.debug("[ManagedAuth] Failed to open browser:", e);
+          console.debug("[ManagedAuth] Failed to copy user code:", e);
         }
       }
       if (
@@ -444,6 +445,11 @@ export function useManagedAuth(
         accounts: [],
       });
       await queryClient.invalidateQueries({ queryKey });
+      if (!isCurrentGeneration(generation)) return;
+      await invalidateManagedAuthQuotaCaches(queryClient, authProvider, {
+        target,
+        allAccounts: true,
+      });
     },
     onError: async (e) => {
       console.error("[ManagedAuth] Failed to logout:", e);
@@ -454,6 +460,7 @@ export function useManagedAuth(
       if (authProvider === "codex_oauth") {
         await queryClient.invalidateQueries({
           queryKey: ["providers", "codex"],
+          predicate: ({ queryKey }) => (queryKey[2] ?? "local") === targetKey,
         });
       }
     },
@@ -464,7 +471,7 @@ export function useManagedAuth(
       await authApi.authRemoveAccount(authProvider, accountId, target);
       return connectionGeneration;
     },
-    onSuccess: async (generation) => {
+    onSuccess: async (generation, { accountId }) => {
       if (!isCurrentGeneration(generation)) return;
       setPollingState("idle");
       setDeviceCode(null);
@@ -477,6 +484,11 @@ export function useManagedAuth(
       );
       await refetchStatus();
       await queryClient.invalidateQueries({ queryKey });
+      if (!isCurrentGeneration(generation)) return;
+      await invalidateManagedAuthQuotaCaches(queryClient, authProvider, {
+        target,
+        accountId,
+      });
     },
     onError: async (e) => {
       console.error("[ManagedAuth] Failed to remove account:", e);
@@ -488,6 +500,7 @@ export function useManagedAuth(
       if (authProvider === "codex_oauth") {
         await queryClient.invalidateQueries({
           queryKey: ["providers", "codex"],
+          predicate: ({ queryKey }) => (queryKey[2] ?? "local") === targetKey,
         });
       }
     },
@@ -502,6 +515,10 @@ export function useManagedAuth(
       if (!isCurrentGeneration(generation)) return;
       await refetchStatus();
       await queryClient.invalidateQueries({ queryKey });
+      if (!isCurrentGeneration(generation)) return;
+      await invalidateManagedAuthQuotaCaches(queryClient, authProvider, {
+        target,
+      });
     },
     onError: (e) => {
       console.error("[ManagedAuth] Failed to set default account:", e);

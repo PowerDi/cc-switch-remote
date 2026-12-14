@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { useManagedAuth } from "@/components/providers/forms/hooks/useManagedAuth";
 import userEvent from "@testing-library/user-event";
 import type { PropsWithChildren } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -52,6 +59,21 @@ describe("remote managed-auth logout busy wiring", () => {
       capabilities: ["settings", "auth"],
     });
     vi.spyOn(remoteApi, "getSettings").mockResolvedValue(settings);
+    const quota = {
+      entitlement: 100,
+      remaining: 80,
+      percent_remaining: 80,
+      unlimited: false,
+    };
+    vi.spyOn(remoteApi, "fetchCopilotUsage").mockResolvedValue({
+      copilot_plan: "individual",
+      quota_reset_date: "2026-01-01",
+      quota_snapshots: {
+        chat: quota,
+        completions: quota,
+        premium_interactions: quota,
+      },
+    });
     vi.spyOn(remoteApi, "getInstalledSkills").mockResolvedValue([]);
     vi.spyOn(settingsApi, "openExternal").mockResolvedValue(undefined);
     vi.spyOn(authApi, "authGetStatus").mockImplementation(
@@ -89,6 +111,76 @@ describe("remote managed-auth logout busy wiring", () => {
     );
   });
 
+  it.each(["switch", "remove", "logout"] as const)(
+    "resets only affected remote quotas after %s succeeds",
+    async (operation) => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const target = {
+        type: "remote" as const,
+        profile,
+        secret: { password: "secret" },
+      };
+      const setDefault = vi
+        .spyOn(authApi, "authSetDefaultAccount")
+        .mockResolvedValue(undefined);
+      const remove = vi
+        .spyOn(authApi, "authRemoveAccount")
+        .mockResolvedValue(undefined);
+      const logout = vi
+        .spyOn(authApi, "authLogout")
+        .mockResolvedValue(undefined);
+      const quota = (account: string, host = "remote:logout-host") =>
+        ["copilot", "quota", host, account] as const;
+      const first = "copilot-account-a";
+      const second = "copilot-account-b";
+      const local = quota(first, "local");
+      const other = quota(first, "remote:other");
+      for (const key of [
+        quota("default"),
+        quota(first),
+        quota(second),
+        local,
+        other,
+      ]) {
+        client.setQueryData(key, "cached");
+      }
+      const { result } = renderHook(
+        () => useManagedAuth("github_copilot", undefined, target),
+        { wrapper: wrapper(client) },
+      );
+      await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+      act(() => {
+        if (operation === "switch") result.current.setDefaultAccount(second);
+        else if (operation === "remove") result.current.removeAccount(first);
+        else result.current.logout();
+      });
+      await waitFor(() =>
+        expect(client.getQueryData(quota("default"))).toBeUndefined(),
+      );
+      if (operation === "switch") {
+        expect(setDefault).toHaveBeenCalledWith(
+          "github_copilot",
+          second,
+          target,
+        );
+      } else if (operation === "remove") {
+        expect(remove).toHaveBeenCalledWith("github_copilot", first, target);
+      } else {
+        expect(logout).toHaveBeenCalledWith("github_copilot", target);
+      }
+      expect(client.getQueryData(quota(first))).toBe(
+        operation === "switch" ? "cached" : undefined,
+      );
+      expect(client.getQueryData(quota(second))).toBe(
+        operation === "logout" ? undefined : "cached",
+      );
+      expect(client.getQueryData(local)).toBe("cached");
+      expect(client.getQueryData(other)).toBe("cached");
+    },
+  );
+
   it("locks the page through the real hook, section, and Auth Center while an account removal is pending", async () => {
     let resolveRemove!: () => void;
     const removeAccount = vi
@@ -124,12 +216,20 @@ describe("remote managed-auth logout busy wiring", () => {
 
     // 上游 v4.0.21（ee83fd89）去掉了账号组标题行的「删除全部账号」，
     // 认证中心只能逐个删账号：每行账号的 ⋯ 菜单 →「删除账号…」→ 确认框。
-    const rowMenuTrigger = () =>
-      screen.getByRole("button", { name: /a@example\.com 的更多操作/ });
+    const rowMenuTrigger = await screen.findByRole("button", {
+      name: /a@example\.com 的更多操作/,
+    });
     await waitFor(() =>
       expect(onInteractionBlockedChange).toHaveBeenLastCalledWith(false),
     );
-    await user.click(rowMenuTrigger());
+    await waitFor(() =>
+      expect(remoteApi.fetchCopilotUsage).toHaveBeenCalledWith(
+        profile,
+        "copilot-account-a",
+        { password: "secret" },
+      ),
+    );
+    await user.click(rowMenuTrigger);
     await user.click(await screen.findByRole("menuitem", { name: /删除账号/ }));
     await user.click(await screen.findByRole("button", { name: /^删除账号$/ }));
 
@@ -137,7 +237,7 @@ describe("remote managed-auth logout busy wiring", () => {
       expect(removeAccount).toHaveBeenCalledWith(
         "github_copilot",
         "copilot-account-a",
-        expect.objectContaining({ type: "remote", profile }),
+        { type: "remote", profile, secret: { password: "secret" } },
       ),
     );
     await waitFor(() =>

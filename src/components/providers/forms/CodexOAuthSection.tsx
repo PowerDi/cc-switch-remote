@@ -382,6 +382,8 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
   const plans = useAccountQuotaPlans(
     "codex_oauth",
     accounts.map((account) => account.id),
+    undefined,
+    target,
   );
 
   if (mode === "select") {

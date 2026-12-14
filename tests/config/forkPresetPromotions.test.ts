@@ -25,7 +25,7 @@ const collections = [
 // were not accepted by this fork merely by merging the official release.
 const neutralSignupUrls = {
   "FluxA Token Plan": "https://agentmarket.fluxapay.xyz/marketplace/tokenplans",
-  "88API": "https://88api.ai/sign-up",
+  "88API": "https://88api.net/sign-up",
   "9527CODE": "https://9527.codes/register",
   SoleAPI: "https://soleapi.com",
 };
@@ -43,6 +43,7 @@ describe("fork preset promotion boundary", () => {
           preset,
           `${name} must not be removed to pass a promotion test`,
         ).toBeDefined();
+        expect(new URL(preset!.websiteUrl).search).toBe("");
         expect(preset?.isPartner).not.toBe(true);
         expect(preset?.partnerPromotionKey).toBeUndefined();
         expect(preset?.apiKeyUrl).toBe(

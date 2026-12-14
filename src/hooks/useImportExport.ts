@@ -9,7 +9,6 @@ import type {
   RestoreMode,
   RestorePreflightReport,
 } from "@/lib/api";
-import { syncCurrentProvidersLiveSafe } from "@/utils/postChangeSync";
 import { useTargetAsyncGeneration } from "@/hooks/useTargetAsyncGeneration";
 
 export type ImportStatus =
@@ -141,12 +140,8 @@ export function useImportExport(
       if (!isCurrent(generation)) return;
       void onImportSuccess?.();
 
-      const syncResult =
-        target.type === "remote"
-          ? { ok: true as const }
-          : await syncCurrentProvidersLiveSafe();
-      if (!isCurrent(generation)) return;
-      if (syncResult.ok) {
+      const postSyncWarning = result.warning?.trim();
+      if (!postSyncWarning) {
         setStatus("success");
         toast.success(
           t("settings.importSuccess", {
@@ -155,16 +150,18 @@ export function useImportExport(
           { closeButton: true },
         );
       } else {
-        console.error(
-          "[useImportExport] Failed to sync live config",
-          syncResult.error,
+        console.warn(
+          "[useImportExport] Post-import sync completed with warning",
+          postSyncWarning,
         );
         setStatus("partial-success");
+        setErrorMessage(postSyncWarning);
         toast.warning(
-          t("settings.importPartialSuccess", {
+          `${t("settings.importPartialSuccess", {
             defaultValue:
               "配置已导入，但同步到当前供应商失败。请手动重新选择一次供应商。",
-          }),
+          })}\n${postSyncWarning}`,
+          { closeButton: true },
         );
       }
     },

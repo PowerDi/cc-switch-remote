@@ -338,7 +338,7 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   {
     name: "88API",
     websiteUrl: "https://88api.net",
-    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
+    apiKeyUrl: "https://88api.net/sign-up",
     auth: grokAuth(),
     config: grokPresetConfig("88API", "https://api.88api.net/v1"),
     endpointCandidates: ["https://api.88api.net/v1", "https://88api.net/v1"],
@@ -365,8 +365,8 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527.codes",
+    apiKeyUrl: "https://9527.codes/register",
     auth: grokAuth(),
     config: grokPresetConfig("9527CODE", "https://9527.codes/v1"),
     endpointCandidates: [

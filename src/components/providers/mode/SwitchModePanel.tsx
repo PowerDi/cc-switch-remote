@@ -1,3 +1,4 @@
+import { useCodexPauseOfficialLogin } from "./CodexPauseOfficialLogin";
 import { createPortal } from "react-dom";
 import { badgeVariants } from "@/components/ui/badge";
 import { HoverTip } from "@/components/ui/hover-tip";
@@ -149,6 +150,14 @@ export function SwitchModePanel({
   const { data: settings } = useQuery({
     queryKey: ["settings", targetKey],
     queryFn: () => settingsApi.get(target),
+  });
+  const pauseOfficialLogin = useCodexPauseOfficialLogin(
+    target.type === "local" && app === "codex",
+  );
+  const { data: agyAdminGatewayPath } = useQuery({
+    queryKey: ["agyAdminGatewayPath"],
+    queryFn: () => settingsApi.getAgyAdminGatewayPath(),
+    enabled: app === "agy" && target.type === "local",
   });
   const hasFailover = isProxyAppId(app);
   const { data: failoverOn = false } = useAutoFailoverEnabled(
@@ -448,6 +457,19 @@ export function SwitchModePanel({
       </Notice>,
     );
   }
+  if (target.type === "local" && app === "agy" && agyAdminGatewayPath) {
+    notices.push(
+      <Notice
+        key="agyAdminGateway"
+        tone="warning"
+        title={t("mode.notice.agyAdminGateway")}
+      >
+        <span className="block break-words">
+          {t("mode.notice.agyAdminGatewayBody", { path: agyAdminGatewayPath })}
+        </span>
+      </Notice>,
+    );
+  }
   if (startupFailure) {
     notices.push(
       <Notice
@@ -530,6 +552,32 @@ export function SwitchModePanel({
         target={target}
         onDismiss={() => setStaleDismissed(staleRevision)}
       />,
+    );
+  }
+  if (
+    target.type === "local" &&
+    app === "codex" &&
+    active !== "direct" &&
+    pauseOfficialLogin.paused
+  ) {
+    notices.push(
+      <Notice
+        key="officialLoginPaused"
+        tone="warning"
+        title={t("mode.notice.officialLoginPaused")}
+        actions={
+          <Button
+            variant="neutral"
+            size="compact"
+            disabled={pauseOfficialLogin.saving}
+            onClick={() => void pauseOfficialLogin.setPaused(false)}
+          >
+            {t("mode.notice.resumeOfficialLogin")}
+          </Button>
+        }
+      >
+        {t("mode.notice.officialLoginPausedBody")}
+      </Notice>,
     );
   }
   if (view !== active) {
@@ -760,7 +808,8 @@ export function SwitchModePanel({
           onOpenChange={setStackSettingsOpen}
           // 默认那家不发布 `ccs-*` 模型
           models={(stack?.subagentModels ?? []).filter(
-            (model) => model.providerId !== routeId,
+            (model) =>
+              model.providerId !== routeId || !model.id.startsWith("ccs-"),
           )}
           // 官方做默认那家时，合并目录里有官方的 codex-auto-review，自动审批默认用它
           routeOfficial={

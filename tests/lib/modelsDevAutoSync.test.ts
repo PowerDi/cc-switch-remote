@@ -261,18 +261,19 @@ describe("syncModelsDevPricing", () => {
   });
 
   it("keeps an in-flight sync bound to the remote host that started it", async () => {
-    const response = deferred<Response>();
+    const response = deferred<string>();
     getModelsDevSyncConfig.mockResolvedValue(state);
-    vi.mocked(fetch).mockReturnValueOnce(response.promise);
+    invokeMock.mockReturnValueOnce(response.promise);
 
     let selectedTarget = remoteATarget;
     const sync = syncModelsDevPricing(selectedTarget);
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("fetch_models_dev"),
+    );
 
     selectedTarget = remoteBTarget;
-    response.resolve({
-      ok: true,
-      json: async () => ({
+    response.resolve(
+      JSON.stringify({
         relay: {
           models: {
             "custom-model": {
@@ -283,7 +284,7 @@ describe("syncModelsDevPricing", () => {
           },
         },
       }),
-    } as Response);
+    );
     await sync;
 
     expect(selectedTarget).toBe(remoteBTarget);

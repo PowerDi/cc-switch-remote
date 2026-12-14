@@ -1,4 +1,10 @@
-import { invalidateGrokCliLoginCaches } from "@/lib/query/subscription";
+import { qoderEdition } from "@/config/qoder";
+import { workbuddyEdition } from "@/config/workbuddy";
+import {
+  invalidateAgyLoginCaches,
+  invalidateClaudeOfficialLoginCaches,
+  invalidateGrokCliLoginCaches,
+} from "@/lib/query/subscription";
 import { invalidateZcodeProviderCaches } from "@/hooks/useZcode";
 import { appHas } from "@/config/appSpecs";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -430,9 +436,7 @@ export const useSwitchProviderMutation = (
       });
       if (appId === "claude" && target.type === "local") {
         // 切到绑了账号的官方卡时，后端可能把原来的默认登录收成了新账号：授权中心要重读
-        await queryClient.invalidateQueries({
-          queryKey: ["managed-auth-status", "claude_official"],
-        });
+        await invalidateClaudeOfficialLoginCaches(queryClient);
       }
       if (appId === "claude-desktop") {
         await queryClient.invalidateQueries({
@@ -498,6 +502,8 @@ export const useSwitchProviderMutation = (
       );
     },
     onSettled: async () => {
+      if (appId === "agy" && target.type === "local")
+        await invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
       if (appId === "grokbuild" && target.type === "local") {
         await invalidateGrokCliLoginCaches(queryClient);
       } else if (isPiFamilyApp(appId)) {
@@ -581,16 +587,41 @@ export const useDeleteSessionMutation = (
 
 export const useSaveSettingsMutation = () => {
   const queryClient = useQueryClient();
+  const { i18n } = useTranslation();
 
   return useMutation({
     mutationFn: async (settings: Settings) => {
+      // 保存前的版本要在保存前从缓存里取：没选版本时改界面语言也会换版本
+      const previous = queryClient.getQueryData<Settings>(["settings"]);
       await settingsApi.save(settings);
+      return {
+        qoderEditionChanged:
+          qoderEdition(previous, i18n.language) !==
+          qoderEdition(settings, i18n.language),
+        workbuddyEditionChanged:
+          workbuddyEdition(previous, i18n.language) !==
+          workbuddyEdition(settings, i18n.language),
+      };
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["settings"] });
+    onSuccess: async ({ qoderEditionChanged, workbuddyEditionChanged }) => {
+      await queryClient.invalidateQueries({
+        queryKey: ["settings"],
+        exact: true,
+      });
       await queryClient.invalidateQueries({
         queryKey: openCodeRuntimeModelsQueryKey({ type: "local" }),
       });
+      // 供应商列表的键不带版本：换了版本不重读，就还显示上一个版本的「已添加 / 默认」
+      if (qoderEditionChanged) {
+        await queryClient.invalidateQueries({
+          queryKey: ["providers", "qoder", "local"],
+        });
+      }
+      if (workbuddyEditionChanged) {
+        await queryClient.invalidateQueries({
+          queryKey: ["providers", "workbuddy", "local"],
+        });
+      }
     },
   });
 };

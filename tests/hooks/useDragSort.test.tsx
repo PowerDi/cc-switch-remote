@@ -142,9 +142,10 @@ describe("useDragSort", () => {
         { id: "c", sortIndex: 2 },
       ],
       "claude",
+      { type: "local" },
     );
     expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: ["providers", "claude"],
+      queryKey: ["providers", "claude", "local"],
     });
     expect(toastSuccessMock).toHaveBeenCalledTimes(1);
     expect(toastErrorMock).not.toHaveBeenCalled();

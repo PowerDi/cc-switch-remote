@@ -40,6 +40,7 @@ const nextRemoteTarget: ManagementTarget = {
 
 const copilotUsage = {
   copilot_plan: "individual",
+  access_type_sku: "monthly_subscriber_quota",
   quota_reset_date: "2026-09-01T00:00:00Z",
   quota_snapshots: {
     chat: {
@@ -92,7 +93,7 @@ describe("Copilot quota target isolation", () => {
         "remote:server-a",
         "copilot-account",
       ]),
-    ).toEqual(expect.objectContaining({ plan: "individual" }));
+    ).toEqual(expect.objectContaining({ plan: "Pro" }));
 
     rerender({ target: nextRemoteTarget });
 

@@ -853,7 +853,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     name: "88API",
     providerKey: "cc-switch-88api",
     websiteUrl: "https://88api.net",
-    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
+    apiKeyUrl: "https://88api.net/sign-up",
     settingsConfig: {
       name: "88API",
       baseUrl: "https://api.88api.net",
@@ -884,8 +884,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   {
     name: "9527CODE",
     providerKey: "cc-switch-9527-code",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527.codes",
+    apiKeyUrl: "https://9527.codes/register",
     settingsConfig: {
       name: "9527CODE",
       baseUrl: "https://9527.codes",

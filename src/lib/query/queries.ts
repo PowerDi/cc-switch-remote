@@ -153,8 +153,10 @@ export const useProvidersQuery = (
 
 export const useSettingsQuery = (
   target: ManagementTarget = { type: "local" },
+  enabled = true,
 ): UseQueryResult<Settings> => {
   return useQuery({
+    enabled,
     queryKey:
       target.type === "local"
         ? ["settings"]

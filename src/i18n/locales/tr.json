@@ -49,7 +49,8 @@
     "collapse": "Daralt",
     "more": "Diğer",
     "retry": "Yeniden dene",
-    "required": "gerekli"
+    "required": "gerekli",
+    "toggleTheme": "Temayı değiştir"
   },
   "firstRunNotice": {
     "title": "CC Switch Remote’e hoş geldiniz",
@@ -119,7 +120,8 @@
     "show": "API Anahtarını Göster",
     "hide": "API Anahtarını Gizle",
     "copied": "API anahtarı kopyalandı",
-    "copyFailed": "API anahtarı kopyalanamadı"
+    "copyFailed": "API anahtarı kopyalanamadı",
+    "keepCurrentPlaceholder": "Geçerli API anahtarını korumak için boş bırakın."
   },
   "jsonEditor": {
     "mustBeObject": "Yapılandırma bir dizi veya başka türde değil, JSON nesnesi olmalıdır",
@@ -430,7 +432,9 @@
         "active": "Claude Desktop yerel yönlendirme çalışıyor - {{address}}:{{port}}",
         "inactive": "Model eşlemeye veya biçim dönüştürmeye ihtiyaç duyan sağlayıcılar için Claude Desktop yerel yönlendirmeyi açın. Yapılandırılmış adres: {{address}}:{{port}}"
       }
-    }
+    },
+    "modelMappingOffHint": "Doğrudan mod için sağlayıcı Claude Desktop’ın üç rol kimliğini (claude-sonnet-*, claude-opus-*, claude-haiku-*) kabul etmelidir. claude-3-5-sonnet-… gibi eski kimlikler dahil diğer adlar için eşlemeyi açın.",
+    "modelMappingOnHint": "Claude Desktop yalnızca claude-sonnet-*, claude-opus-* ve claude-haiku-* kimliklerini kabul eder. CC Switch Remote bu rolleri sağlayıcınızın modelleriyle eşler ve kullanım sırasında yerel yönlendirmeyi açık tutar."
   },
   "notifications": {
     "providerAdded": "Sağlayıcı eklendi",
@@ -486,7 +490,8 @@
       "migrationFinished": "{{count}} eski oturum taşındı. Devam etmek için Codex'i yeniden başlatın.",
       "migrationFailed": "Eski oturumlar taşınamadı: {{error}}. CC Switch bir sonraki açılışta yeniden deneyecek."
     },
-    "agyRestartRequired": "Geçiş yapıldı. Yeni agy oturumları hemen kullanır; Antigravity masaüstü uygulamasında geçerli olması için uygulamayı yeniden başlatın"
+    "agyRestartRequired": "Geçiş yapıldı. Yeni agy oturumları hemen kullanır; Antigravity masaüstü uygulamasında geçerli olması için uygulamayı yeniden başlatın",
+    "officialBlockedByRemoteRouting": "Uzak yönlendirme etkinken resmî sağlayıcıya geçilemez. Resmî API’leri uzak yönlendirmeyle kullanmak hesabın engellenmesine yol açabilir."
   },
   "confirm": {
     "deleteProvider": "Sağlayıcıyı Sil",
@@ -653,6 +658,10 @@
           "debug": "SSE akışı ve istek/yanıt dahil ayrıntılı bilgi",
           "trace": "Tüm günlükler, çoğu ayrıntılı"
         }
+      },
+      "modelTest": {
+        "title": "Model testi",
+        "description": "Model bağlantı testi ayarlarını yapılandırın"
       }
     },
     "language": "Dil",
@@ -1318,6 +1327,29 @@
         "invalidResponse": "Hizmet geçersiz veri döndürdü",
         "unavailable": "Hizmet veri sağlayamadı"
       }
+    },
+    "configDirectoryOverride": "Özel yapılandırma dizini",
+    "oneClickInstall": "Tek tıkla kurulum",
+    "saveFailed": "Kaydetme başarısız oldu, lütfen tekrar deneyin",
+    "remoteRestorePreflight": {
+      "title": "Uzak geri yükleme ön kontrolü",
+      "description": "Yedekte yerel yollar, masaüstü çalışma zamanı kayıtları veya yerel vekil sunucu adresleri var. Olduğu gibi geri yüklemek uzak Linux makinesini kullanılamaz hâle getirebilir.",
+      "modeHint": "Taşınabilir geri yükleme sağlayıcıları, modelleri, API adreslerini ve güvenli HTTP/SSE MCP ayarlarını korur. Codex masaüstü eklentisini, node_repl, yerel yollar ve masaüstü görünümünü atlar. Birebir geri yükleme her şeyi olduğu gibi aktarır.",
+      "riskToast": "Platformlar arası riskler bulundu. Birebir veya taşınabilir geri yüklemeyi seçin.",
+      "exactRestore": "Birebir geri yükle",
+      "portableRestore": "Taşınabilir geri yükle",
+      "noRisks": "Platformlar arası risk bulunmadı.",
+      "moreRisks": "{{count}} risk daha gizlendi",
+      "riskKinds": {
+        "macos-path": "macOS yolu",
+        "windows-path": "Windows yolu",
+        "unix-path": "Linux/Unix yolu",
+        "codex-desktop-runtime": "Codex masaüstü çalışma zamanı",
+        "local-proxy-url": "Yerel vekil sunucu adresi",
+        "desktop-only-config": "Masaüstüne özel ayarlar",
+        "malformed-toml": "Geçersiz TOML",
+        "unsupported-sql-shape": "Desteklenmeyen SQL yapısı"
+      }
     }
   },
   "apps": {
@@ -1815,7 +1847,9 @@
       "expandContent": "İçeriğin tamamını göster",
       "collapseContent": "Daralt"
     },
-    "copilotDeleteHint": "Oturum deposunun tutarlı kalması için bu oturumu GitHub Copilot CLI içinde silin"
+    "copilotDeleteHint": "Oturum deposunun tutarlı kalması için bu oturumu GitHub Copilot CLI içinde silin",
+    "remoteReaderUnsupportedTitle": "Uzak konuşma geçmişi henüz okunamıyor",
+    "remoteReaderUnsupportedBody": "Helper henüz konuşmaları sınırlı parçalar hâlinde okuyamıyor. Uzak oturumları listeleyebilir, silebilir ve sürdürme komutunu kopyalayabilirsiniz. Parçalı okuma desteği geldiğinde konuşmalar açılabilecek."
   },
   "console": {
     "openLinkFailed": "Bağlantı açılamadı:",
@@ -1894,19 +1928,13 @@
       "teamorouter": "TeamoRouter, %90'a varan indirimlerle kurumsal düzeyde bir Agentic LLM ağ geçididir. CC Switch Remote kullanıcılarına özel avantajlar sunar: ilk yüklemenizde %10 indirim için bu bağlantı aracılığıyla yeni bir kullanıcı olarak kaydolun!",
       "ppio": "PPIO, Çin'in önde gelen bağımsız Aracı Bulut sağlayıcısıdır ve her amiral gemisi açık kaynak modeline tek bir API anahtarı aracılığıyla hizmet verir. 10 ¥ değerinde kredi kuponu almak için bu bağlantı aracılığıyla kaydolun ve kimlik doğrulamayı tamamlayın.",
       "xycai": "XycAi kurumsal düzeyde bir token fabrikasıdır: 200'den fazla global modele tek tıklamayla erişim, otomatik SLA telafisi ve anormal önbellek ücretleri için %100 geri ödeme!",
-      "9527code": "9527 CODE, Claude Code, Codex ve diğer ana akım modeller için hızlı, kararlı aktarma sağlayan kurumsal düzeyde, tam özellikli bir yapay zeka aktarma platformudur. Bir yıllık sürekli çalışma, %99,9 hizmet istikrarı ve 7×24 insan teknik desteği. Yeni kullanıcılar sınırsız yönlendirme para iadesiyle deneme kredisi için destekle iletişime geçebilir!",
-      "soleapi": "SoleAPI, geliştiriciler ve kuruluşlar için bir yapay zeka modeli ağ geçididir: bir API anahtarı, gerçek zamanlı akıllı yönlendirme, milisaniyelik yedek sağlayıcıya geçiş, %99,99 kullanılabilirlik ve 7/24 destek ile OpenAI ve Anthropic protokolleriyle yerel olarak uyumlu, Claude, GPT ve Gemini dahil 30'dan fazla lider modele ulaşır. Ücretsiz deneme kredileri ve yükleme yapan arkadaşlarınızı davet ederek devam eden para iadesi için yönlendirme bağlantısı aracılığıyla kaydolun!",
-      "fluxa": "FluxA ve Baidu AI Cloud, AI ajanlerinin modelleri, API'leri ve araçları kendi başlarına satın almasına, yönetmesine ve kullanmasına olanak tanıyan AgenticPlan'ı ortaklaşa başlattı. DeepSeek V4, GLM 5.2 ve Kimi gibi amiral gemisi modellerinde %40'a varan indirim sağlayan Baidu Qianfan TokenPlan'ın yanı sıra arama, veri kazıma, sosyal medya, finans, kripto, görüntü oluşturma ve video için 13.000'den fazla ücretli API'nin kilidini açan bonus FluxA AgentMarket API kredilerini içerir.",
-      "88api": "88API, bir Hong Kong şirketi tarafından işletilen ve metin, görüntü, konuşma ve video modellerine birleşik erişim sağlayan tek noktadan çok modelli bir API platformudur. Başlıca uluslararası ödeme yöntemlerini kabul eder, fatura düzenleyebilir ve kurumsal düzeyde istikrarlı hizmet sağlar. Bonus kredileri almak için özel bağlantı üzerinden kaydolun!",
       "modelflare": "Modelflare, tek anahtarla GPT, Claude, Gemini, Grok ve diğer önde gelen modellere erişim sağlayan, istikrarlı ve daha düşük maliyetli bir yapay zekâ model ağ geçididir. CC Switch Remote kullanıcılarına özel: ilk yüklemenizde %10 indirim için \"CCSWITCH\" kodunu kullanın!",
       "alltokens": "AllTokens; güvenilir hizmet, şeffaf ücretlendirme ve GPT, Claude, Gemini, Grok, DeepSeek, GLM, Kimi ve diğer önde gelen modellere erişim sağlayan kullandıkça öde platformuyla her yapay zekâ isteğini istikrarlı ve güvenilir kılmayı hedefler. Kaydolduğunuzda $1 deneme bakiyesi kazanın!",
       "alltokens_si": "AllTokens SI, istikrar ve güvenilirliği temel alan kurumsal bir yapay zekâ token aktarım ve ekip iş birliği platformudur. Üyeler, anahtarlar, kullanım ve bakiye tek bir şirket konsolunda yönetilir; açık izinler ve harcama sınırları ekip kullanımının izlenebilir ve denetimli olmasını sağlar.",
       "openmodel": "OpenModel, desteklenen modellerde Codex için %90'a, Claude Code için %60'a varan uygulamaya özel indirimler sunar. Bu bağlantıyla kaydolup \"cc-switch\" promosyon kodunu kullanan CC Switch Remote kullanıcıları ilk yüklemelerinde %10 indirim kazanır!",
       "grooroute": "GrooRoute Pro; kullandıkça öde ve abonelik planlarıyla OpenAI, Claude, DeepSeek ve diğer yaygın modellere erişim sağlayan güvenilir bir yapay zekâ API aktarım hizmetidir. Bu bağlantı üzerinden kaydolan CC Switch Remote kullanıcıları ¥5 deneme bakiyesi kazanır!",
       "buytoken": "BuyToken; Claude Code, Codex, DeepSeek ve daha fazlası için kurumsal düzeyde eşzamanlılık ve hızlı faturalandırma sunan, uzun süreli ve istikrarlı kullanım için tasarlanmış bir yönlendirme hizmetidir. CC Switch Remote kullanıcıları bu bağlantı üzerinden kaydolduklarında 3 ¥ deneme kredisi ve ilk yüklemelerinde %10 indirim kazanır.",
-      "ospreyai": "ACS OspreyAI, geliştiriciler ve işletmeler için tek noktadan çoklu model API platformudur. Tek bir API anahtarıyla Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek ve Tencent Hunyuan dahil önde gelen Çin ve uluslararası modellere erişebilirsiniz. Platform, OpenAI, Anthropic ve diğer yaygın API protokolleriyle uyumludur; Claude Code, Codex, OpenCode, Pi ve Hermes gibi popüler yapay zekâ araçlarıyla çalışır. Uluslararası modeller resmî fiyatlardan %20–40, Çin modelleri ise %30–50 daha ucuzdur. Birleşik bakiye yükleme, birleşik faturalandırma, kullanım takibi ve esnek model geçişi sayesinde yapay zekâ uygulama geliştirme, içerik üretimi ve otomatik iş akışları için uygundur. Bu bağlantı üzerinden hesap oluşturarak indirim kazanın ve Çin'den ve dünyadan önde gelen modellere hızla bağlanın.",
-      "dit": "DIT.ai, birden fazla sağlayıcıya daha düşük maliyetle yönlendirme yapan bir yapay zekâ token borsasıdır. OpenAI uyumlu tek bir API üzerinden GPT, Claude, Gemini, DeepSeek, Grok ve Llama dahil 50'den fazla önde gelen modele erişilir; 160'tan fazla rotada sağlayıcılar rekabet eder ve fiyatlar genellikle resmî ücretlerden %30–70 daha düşüktür. CC Switch Remote kullanıcıları bu bağlantıdan kaydolup \"ccswitch\" promosyon koduyla 5 ABD doları değerinde hoş geldin kuponu alabilir!",
-      "vapi": "V-API, bireyler, geliştiriciler ve işletmeler için kararlı, hızlı ve güvenli, yüksek kaliteli LLM API hizmetleri sunan üç yıllık bir markadır. Resmî sözleşmelerin yanı sıra genel ve özel KDV faturaları sağlar. Bu bağlantıdan kaydolan CC Switch Remote kullanıcıları 2 ¥ indirim ve ilk siparişlerinde %10 indirim kazanır!"
+      "ospreyai": "ACS OspreyAI, geliştiriciler ve işletmeler için tek noktadan çoklu model API platformudur. Tek bir API anahtarıyla Claude, Gemini, GPT, GLM, Kimi, Qwen, DeepSeek ve Tencent Hunyuan dahil önde gelen Çin ve uluslararası modellere erişebilirsiniz. Platform, OpenAI, Anthropic ve diğer yaygın API protokolleriyle uyumludur; Claude Code, Codex, OpenCode, Pi ve Hermes gibi popüler yapay zekâ araçlarıyla çalışır. Uluslararası modeller resmî fiyatlardan %20–40, Çin modelleri ise %30–50 daha ucuzdur. Birleşik bakiye yükleme, birleşik faturalandırma, kullanım takibi ve esnek model geçişi sayesinde yapay zekâ uygulama geliştirme, içerik üretimi ve otomatik iş akışları için uygundur. Bu bağlantı üzerinden hesap oluşturarak indirim kazanın ve Çin'den ve dünyadan önde gelen modellere hızla bağlanın."
     },
     "presets": {
       "ucloud": "Compshare",
@@ -2565,7 +2593,15 @@
       "description": "Kullanımı izlemek için her istemcinin yerel oturum günlüklerini periyodik olarak tarar; kapalıyken günlükler yalnızca manuel eşitlemeda taranır",
       "syncNow": "Şimdi eşitle",
       "syncCompleted": "Eşitleme tamamlandı: {{imported}} içe aktarıldı, {{files}} dosyaları tarandı, {{errors}} hataları, {{deferred}} ertelendi",
-      "syncFailed": "Oturum kullanımı eşitlemeu başarısız oldu: {{error}}"
+      "syncFailed": "Oturum kullanımı eşitlemeu başarısız oldu: {{error}}",
+      "resync": "Eşitleme",
+      "manualTitle": "Oturum günlüklerini eşitleme",
+      "manualDescription": "Seçili uzak makinenin oturum günlüklerini eşitleyin. Uzak tarama yalnızca istek üzerine çalışır.",
+      "trigger": "Oturum günlüklerini eşitle",
+      "import": "Oturumları içe aktar",
+      "imported": "Oturum günlüklerinden {{count}} kayıt içe aktarıldı",
+      "upToDate": "Oturum günlükleri güncel",
+      "failed": "Oturum eşitleme başarısız oldu"
     },
     "rebuildCodex": {
       "title": "Codex Kullanım Bakımı",
@@ -2909,6 +2945,14 @@
       "title": "Kullanım ayarları",
       "pricingSummary": "Milyon token başına model fiyatlarını belirleyin veya models.dev üzerinden eşitleyin.",
       "managePricing": "Fiyatlandırmayı yönet…"
+    },
+    "dataSource": {
+      "proxy": "Yönlendirme",
+      "session_log": "Oturum günlüğü",
+      "codex_db": "Codex veritabanı",
+      "codex_session": "Codex oturumu",
+      "gemini_session": "Gemini oturumu",
+      "opencode_session": "OpenCode oturumu"
     }
   },
   "usageScript": {
@@ -3533,7 +3577,8 @@
       "remaining": "Kalan {{limit}} karakterlerinden {{remaining}}",
       "overLimitBy": "{{over}} karakterler sınırı aştı — Hermes bir sonraki yüklemede kesilecek",
       "toggledOn": "{{name}} etkinleştirildi. Hermes yeniden başlatıldığında veya yeni bir oturum başlatıldığında etkili olur.",
-      "toggledOff": "{{name}} devre dışı. Hermes yeniden başlatıldığında veya yeni bir oturum başlatıldığında etkili olur."
+      "toggledOff": "{{name}} devre dışı. Hermes yeniden başlatıldığında veya yeni bir oturum başlatıldığında etkili olur.",
+      "helperRequired": "Dosyaları düzenlemek için Hermes belleğini destekleyen bir uzak Helper’a bağlanın."
     }
   },
   "env": {
@@ -3933,7 +3978,8 @@
     "preview": "Önizleme",
     "clickToChange": "Simgeyi değiştirmek için tıklayın",
     "clickToSelect": "Simgeyi seçmek için tıklayın",
-    "change": "Simgeyi değiştir"
+    "change": "Simgeyi değiştir",
+    "color": "Simge rengi"
   },
   "migration": {
     "success": "Yapılandırma başarıyla taşındı",
@@ -4780,7 +4826,8 @@
     "exitAllTitle": "Tüm uygulamalar doğrudan bağlantıya döndürülsün mü?",
     "exitAllMessage": "Yönlendirme veya Birleştirme modundaki uygulamaların doğrudan yapılandırmaları geri yazılır, ardından yönlendirme hizmeti durur. Rota hedefleri, kuyruklar ve birleştirme listeleri tutulur.",
     "exitAllConfirm": "Tümünü doğrudan bağlantıya döndür",
-    "failoverHelp": "Her uygulamanın zaman aşımlarını, yeniden denemelerini ve devre kesicilerini buradan ayarlayın. Kuyruklar her uygulamanın Yönlendirme sekmesinde yönetilir."
+    "failoverHelp": "Her uygulamanın zaman aşımlarını, yeniden denemelerini ve devre kesicilerini buradan ayarlayın. Kuyruklar her uygulamanın Yönlendirme sekmesinde yönetilir.",
+    "remoteAppsHint": "Uygulamaya özel uzak yönlendirmeyi uygulama sayfasındaki mod panelinden değiştirin. Burada uzak yönlendirme hizmetini yönetin."
   },
   "quota": {
     "tierShort": "{{label}} {{value}}%",
@@ -5049,7 +5096,8 @@
       "homepage": "Ana sayfa",
       "docs": "Dokümanlar"
     },
-    "resync": "Bu anahtarlardan her uygulamanın yapılandırmasını yeniden yazın"
+    "resync": "Bu anahtarlardan her uygulamanın yapılandırmasını yeniden yazın",
+    "remoteResyncUnsupported": "Bu hedef MCP ayarlarını uygulama bazında yeniden yazamıyor. Ana makinede elle eşitleyin."
   },
   "skillsPage": {
     "noun": "Beceriler",
@@ -5905,12 +5953,229 @@
       "metadataReady": "SSH doğrulandı · Helper meta verileri okunabilir",
       "sshReadyHelperMissing": "SSH doğrulandı · Helper eksik",
       "metadataOnly": "Testler yalnızca SSH ve Helper meta verilerini doğrular. Yönetim oturumları gerektiğinde açılır.",
-      "connect": "Bağlantıyı test et"
+      "connect": "Bağlantıyı test et",
+      "helperBuild": "Derleme {{build}}",
+      "helperLatestBuild": "Son derleme {{build}}",
+      "failed": "Başarısız",
+      "notChecked": "Kontrol edilmedi",
+      "installing": "Kurulum",
+      "stageMissing": "Kurulu değil",
+      "stageUnknown": "Bilinmiyor",
+      "failedConnection": "Bağlantı başarısız",
+      "title": "Durum denetimi",
+      "ok": "Erişilebilir",
+      "install": "Helper kur",
+      "installSuccess": "Uzak Helper kuruldu",
+      "installFailed": "Uzak Helper kurulamadı ({{error}})",
+      "check": "Denetle",
+      "helperVersion": "Helper sürümü",
+      "helperLatestVersion": "En son Helper sürümü",
+      "updateHelper": "Helper’ı güncelle",
+      "helperUpdateAvailable": "Yeni Helper sürümü var",
+      "helperUpdateDescription": "Yeni bir sürüm var. Uzak yönetimi kullanmadan önce Helper’ı güncelleyin.",
+      "helperUpdateCheckFailed": "Masaüstü uygulaması Helper güncellemelerini denetleyemedi ({{error}}). Kurulu sürüm ve özellikler değişmedi.",
+      "connecting": "Bağlanıyor",
+      "stageSsh": "SSH bağlantısı",
+      "stageHelper": "Uzak Helper",
+      "stageOk": "Erişilebilir",
+      "stageFailed": "Erişilemiyor",
+      "stageError": "Çalıştırılamıyor",
+      "reinstallHelper": "Helper’ı yeniden kur",
+      "installHelper": "Helper kur",
+      "helperNeedsInstallBadge": "Helper kurulu değil",
+      "helperErrorBadge": "Helper hatası",
+      "sshNotReachableHint": "SSH bağlantısı olmadığı için uzak Helper denetlenemiyor.",
+      "failureSshAuth": "SSH kimlik doğrulaması başarısız oldu. Hesabı, parolayı veya anahtarı kontrol edin.",
+      "failureSshTransport": "SSH bağlantısı kurulamadı. Adresi, bağlantı noktasını, ağı ve güvenlik duvarını kontrol edin.",
+      "failureHelperMissing": "SSH bağlantısı var ancak uzak Helper kurulu değil veya yolu yanlış.",
+      "failureHelperError": "SSH bağlantısı ve Helper dosyası var ancak dosya çalıştırılamıyor.",
+      "platform": "Platform",
+      "capabilities": "Uzak özellik desteği",
+      "missingCapabilities": "Desteklenmeyen özellikler",
+      "noCapabilities": "Desteklenen özellik bilgisi alınamadı",
+      "supportedCapabilities": "{{count}} özellik destekleniyor"
     },
     "sessionStatus": {
       "idle": "Yönetim oturumu kurulmadı",
-      "ready": "Yönetim oturumu hazır"
-    }
+      "ready": "Yönetim oturumu hazır",
+      "busy": "Çalışıyor",
+      "failed": "Başarısız",
+      "connecting": "Bağlanıyor",
+      "reconnecting": "Yeniden bağlanıyor",
+      "closed": "Bağlantı kesildi"
+    },
+    "settings": {
+      "advanced": {
+        "directory": {
+          "loadAppConfigFailed": "Uzak makinedeki CC Switch Remote yapılandırma dizini okunamadı.",
+          "saveAppConfigFailed": "Uzak makinedeki CC Switch Remote yapılandırma dizini kaydedilemedi.",
+          "description": "Bu yollar seçili sunucuda saklanır. Yerel dizinler okunmaz veya değiştirilmez.",
+          "appConfigUnsupported": "Uzak taşıma sırasında CC Switch Remote veri dizini henüz değiştirilemiyor. Helper mevcut veri dizinini kullanmaya devam eder.",
+          "saved": "Uzak yapılandırma dizini kaydedildi"
+        },
+        "unsupported": {
+          "title": "Uzak kullanım henüz desteklenmiyor",
+          "generic": "Bu gelişmiş ayar seçili hedefte henüz kullanılamıyor.",
+          "directory": "Kaydetmek için uzak yol düzenleyicisi ve Helper tarafında yol doğrulaması gerekir.",
+          "importExport": "İçe ve dışa aktarma için Helper’ı import-export destekli bir sürüme güncelleyin.",
+          "backup": "Uzak yedek yönetimi için Helper’ın veritabanı anlık görüntülerini listeleme, oluşturma, geri yükleme, yeniden adlandırma ve silme komutları gerekir.",
+          "cloudSync": "Bulut eşitleme için Helper’ı cloud-sync destekli bir sürüme güncelleyin.",
+          "test": "Uzak model testleri için seçili hedefte akış denetimini yapılandıran komutlar gerekir.",
+          "logConfig": "Uzak günlük ayarları için Helper’ın günlük yapılandırmasını okuma ve yazma komutları gerekir."
+        }
+      },
+      "environment": {
+        "toolsMovedHint": "Seçili hedefin araçlarını Uygulamalar sayfasından kurun ve güncelleyin.",
+        "host": "Uzak makine",
+        "helperRequired": "Önce bağlantıyı kontrol edin ve çalışan bir uzak Helper kurun.",
+        "helperUnsupported": "Ortam denetimi için tools destekli yeni bir Helper kurun.",
+        "toolsTitle": "Uzak ortam ve güncelleme denetimi",
+        "toolsDescription": "Sunucudaki Claude Code, Codex, Gemini, OpenCode, OpenClaw ve Hermes araçlarını denetleyin",
+        "loadToolsFailed": "Uzak ortam denetlenemedi"
+      },
+      "usage": {
+        "unsupported": "Kullanım istatistikleri için uzak Helper’ı usage desteği olan bir sürüme güncelleyin."
+      },
+      "routing": {
+        "unsupported": "Yönlendirmeyi yapılandırmak için uzak Helper’ı routing-config destekleyen bir sürüme güncelleyin.",
+        "runtimeUnsupported": "Uzak Helper yalnızca yönlendirme ayarlarını okuyup kaydedebilir. Hizmeti başlatmak, durdurmak veya durumunu görmek için routing-runtime destekli bir sürüme güncelleyin.",
+        "globalProxyHint": "Uzak makinedeki Helper ve yönlendirme hizmeti çıkışta bu vekil sunucuyu kullanır. Yerel vekil sunucu ayarları değişmez.",
+        "failoverRemoteHint": "Uzak makinenin yük devretme kuyruğunu ve otomatik geçiş ayarlarını yönetin. Yerel yönlendirme ayarları değişmez.",
+        "failoverRequired": "Yük devretmeyi ayarlamadan önce uzak yönlendirmeyi başlatıp {{app}} için etkinleştirin.",
+        "showRemoteRoutingToggle": "Ana sayfada uzak yönlendirme anahtarını göster",
+        "showRemoteRoutingToggleDescription": "Ana sayfada etkin uygulamanın uzak yönlendirme anahtarını gösterir. Açıldığında uzak yönlendirme hizmeti otomatik başlar.",
+        "showRemoteFailoverToggle": "Ana sayfada uzak yük devretme anahtarını göster",
+        "showRemoteFailoverToggleDescription": "Ana sayfada etkin uygulamanın yük devretme anahtarını gösterir. Uygulamanın uzak yönlendirmesi açık olmalıdır.",
+        "homepageTitle": "Ana sayfa anahtarları",
+        "appModeChecking": "Helper’ın mod değiştirme desteği SSH üzerinden denetleniyor…",
+        "appModeCheckFailed": "Mod değiştirme desteği doğrulanamadı ({{error}}). Destek durumu belirsiz. Yenileyip tekrar deneyin.",
+        "appModeCheckUnavailable": "Uzak Helper şu anda kullanılamıyor",
+        "appModeUnsupported": "Uygulamaya göre doğrudan, yönlendirme veya yığın modlarına geçmek için Helper’ı app-mode destekli bir sürüme güncelleyin."
+      },
+      "tabs": {
+        "general": "Genel",
+        "data": "Veri",
+        "remote": "Uzak",
+        "environment": "Uzak ortam"
+      },
+      "tasks": {
+        "checkHealth": "Uzak Helper SSH üzerinden denetleniyor…",
+        "loadTools": "Uzak araç sürümleri ve güncellemeleri okunuyor…",
+        "installHelper": "Helper kuruluyor. SSH bağlantısı kuruluyor, dosya indiriliyor ve özellikler denetleniyor…",
+        "runToolAction": "Uzak makinede {{tool}} için {{action}} çalışıyor…",
+        "loadSettings": "Uzak ayarlar okunuyor…",
+        "saveSettings": "Uzak ayarlar kaydediliyor…"
+      },
+      "general": {
+        "loading": "Uzak ayarlar yükleniyor…",
+        "unsupported": "Genel ayarları yönetmek için Helper’ı settings destekli bir sürüme güncelleyin.",
+        "loadFailed": "Uzak ayarlar yüklenemedi",
+        "saveFailed": "Uzak ayarlar kaydedilemedi",
+        "savedWithPendingMigration": "Uzak ayarlar kaydedildi. Taşıma arka planda yeniden denenecek.",
+        "skillsUnsupported": "Bu Helper beceri depolama alanının taşınmasını desteklemiyor."
+      },
+      "auth": {
+        "unsupported": "Kimlik doğrulamasını yönetmek için Helper’ı auth destekli bir sürüme güncelleyin."
+      },
+      "data": {
+        "description": "Seçili sunucudaki CC Switch Remote verilerini içe veya dışa aktarın"
+      }
+    },
+    "unsupportedFeature": "Bu özellik yalnızca yerel hedefte kullanılabilir.",
+    "apps": {
+      "unsupported": "Bu uygulamayı yönetmek için uzak Helper’ı güncelleyin."
+    },
+    "localTarget": "Yerel",
+    "fields": {
+      "name": "İsim",
+      "authentication": "Kimlik doğrulama",
+      "host": "Ana makine",
+      "username": "Kullanıcı adı",
+      "port": "Bağlantı noktası",
+      "helperPath": "Helper yolu",
+      "keyPath": "SSH anahtarı yolu",
+      "password": "Parola",
+      "passwordSavedForSession": "Kaydedildi. Korumak için boş bırakın."
+    },
+    "errors": {
+      "unknown": "Bilinmeyen hata",
+      "tauriUnavailable": "Tarayıcı önizlemesi masaüstü arka ucuna bağlı değil. Kaydetme ve uzak işlemleri Tauri penceresinde deneyin."
+    },
+    "capabilities": {
+      "providers": "Sağlayıcılar",
+      "openclaw": "OpenClaw",
+      "mcp": "MCP",
+      "prompts": "İstemler",
+      "skills": "Beceriler",
+      "sessions": "Oturumlar",
+      "cloudSync": "Bulut eşitleme",
+      "settingsAppConfigDir": "CC Switch Remote Yapılandırma Dizini",
+      "hermesMemory": "Hermes belleği",
+      "tools": "Ortam ve güncelleme denetimi",
+      "importExport": "İçe / dışa aktarma",
+      "auth": "Kimlik doğrulama yönetimi",
+      "usageModelPricingSync": "Model fiyatı eşitleme",
+      "settings": "Genel ayarlar",
+      "plugin": "Claude eklentisi"
+    },
+    "title": "Uzak sunucular",
+    "subtitle": "Yalnızca bağlantı profilleri yerel olarak saklanır. Seçili hedefi mevcut sayfalardan yönetin.",
+    "targetSelector": "Yönetim hedefi",
+    "remoteTarget": "Uzak",
+    "localOnly": "Bu işlem yalnızca yerel hedefte kullanılabilir.",
+    "manageServers": "Uzak sunucular",
+    "noServers": "Uzak sunucu yok",
+    "addServer": "Sunucu ekle",
+    "connectionProfiles": "Bağlantı profilleri",
+    "connections": "Bağlantılar",
+    "details": "Bağlantı ayrıntıları",
+    "address": "Adres",
+    "defaultName": "Uzak sunucu",
+    "saved": "Uzak sunucu kaydedildi",
+    "saving": "Kaydediliyor",
+    "saveFailed": "Uzak sunucu kaydedilemedi",
+    "deleted": "Uzak sunucu silindi",
+    "dialog": {
+      "title": "Uzak sunucu",
+      "description": "Bağlantı bilgilerini kaydedin. SSH parolaları sonraki bağlantılar için yerel veritabanında saklanır."
+    },
+    "sessionPassword": {
+      "title": "Uzak sunucu parolasını girin",
+      "description": "{{name}} parola doğrulaması kullanıyor. Parola sonraki bağlantılar için yerel veritabanında saklanacak."
+    },
+    "auth": {
+      "sshAgent": "SSH aracısı",
+      "keyFile": "Anahtar dosyası",
+      "password": "Parola"
+    },
+    "routing": {
+      "appRouting": "Uygulama yönlendirmesi",
+      "appEnabled": "{{app}} için uzak yönlendirme açıldı",
+      "appDisabled": "{{app}} için uzak yönlendirme kapatıldı",
+      "appToggleFailed": "Uzak uygulama yönlendirmesi değiştirilemedi ({{detail}})",
+      "app": {
+        "tooltip": {
+          "runtimeRequired": "{{app}} için yönlendirmeyi açmadan önce uzak yönlendirme hizmetini başlatın",
+          "inactiveWithStart": "{{app}} için uzak yönlendirmeyi açın. Hizmet otomatik başlar",
+          "broken": "{{app}} için uzak yönlendirme açık ancak hizmet çalışmıyor",
+          "active": "{{app}} istekleri uzak yönlendirmeden geçecek",
+          "inactive": "{{app}} için uzak yönlendirmeyi aç"
+        }
+      },
+      "failover": {
+        "tooltip": {
+          "routingRequired": "Yük devretmeyi açmadan önce uzak yönlendirmeyi başlatıp {{app}} için etkinleştirin"
+        }
+      },
+      "tooltip": {
+        "active": "Uzak yönlendirme çalışıyor ({{address}}:{{port}})",
+        "inactive": "Uzak makinede yönlendirme vekil hizmetini başlat"
+      },
+      "runtime": {
+        "title": "Uzak yönlendirme hizmeti"
+      }
+    },
+    "unsupportedUsageRead": "Uzak Helper bu kullanım sorgusunu henüz desteklemiyor."
   },
   "releaseIdentity": {
     "versionDetails": "Kurulum sürümü ve temel sürüm ayrıntıları",
@@ -5920,5 +6185,32 @@
     "unknownPublicVersion": "Genel sürüm kimliği bilinmiyor",
     "unreleased": "Yayımlanmadı",
     "upstreamSummary": "Üst kaynak v{{version}}"
+  },
+  "circuitBreaker": {
+    "failureThreshold": "Arıza Eşiği",
+    "successThreshold": "Başarı Eşiği",
+    "timeoutSeconds": "Zaman aşımı (saniye)",
+    "errorRateThreshold": "Hata Oranı Eşiği (%)",
+    "minRequests": "Minimum İstekler",
+    "validationFailed": "Aşağıdaki alanlar geçerli aralığın dışında: {{fields}}",
+    "saveFailed": "Kaydedilemedi",
+    "loading": "Yükleniyor...",
+    "title": "Devre Kesici Ayarları",
+    "successThresholdHint": "Yarı açık durumdaki bunca başarının ardından devre kesiciyi kapatın",
+    "errorRateThresholdHint": "Hata oranı bu değeri aştığında devre kesiciyi açın",
+    "minRequestsHint": "Hata oranını hesaplamadan önce minimum istekler",
+    "saveConfig": "Yapılandırmayı Kaydet",
+    "configSaved": "Devre kesici ayarları kaydedildi",
+    "description": "Hata algılama ve kurtarma ayarlarını düzenleyin",
+    "failureThresholdHint": "Devreyi açacak art arda hata sayısı",
+    "timeoutSecondsHint": "Kurtarma denemesinden önce beklenecek süre",
+    "instructionsTitle": "Yapılandırma yönergeleri",
+    "instructions": {
+      "failureThreshold": "Art arda hata sayısı bu değere ulaşınca devre açılır.",
+      "timeout": "Devre açıldıktan sonra yarı açık duruma geçmeden önce bu süre beklenir.",
+      "successThreshold": "Yarı açık durumda bu kadar başarılı deneme olunca devre kapanır.",
+      "errorRate": "Hata oranı bu değeri aşınca devre açılır.",
+      "minRequests": "Hata oranı ancak bu sayıda istekten sonra hesaplanır."
+    }
   }
 }

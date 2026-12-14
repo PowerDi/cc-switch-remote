@@ -1,5 +1,6 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { getGlobalProxyUrl } from "@/lib/api/globalProxy";
+import { FORK_RELEASES_URL } from "@/lib/forkReleases";
 import {
   getPublishedIdentity,
   parseUpdateIdentity,
@@ -13,6 +14,7 @@ export interface UpdateInfo {
   /** Tauri/installer semver: retain this for update comparisons and dismissal persistence. */
   availableVersion: string;
   releaseIdentity?: ReleaseIdentity | null;
+  hasWindowsPortable?: boolean;
   notes?: string;
   pubDate?: string;
 }
@@ -78,14 +80,23 @@ export async function checkForUpdate(
 
   try {
     const availableVersion = update.version ?? "";
+    const releaseIdentity =
+      parseUpdateIdentity(update.rawJson?.releaseIdentity, availableVersion) ??
+      getPublishedIdentity(availableVersion);
+    // Only advertise the archive the native command can open. Never pass a
+    // manifest-supplied URL to the browser.
+    const portable = update.rawJson?.portable as
+      | { "windows-x86_64"?: { url?: unknown } }
+      | undefined;
+    const tag = releaseIdentity?.releaseTag;
     const info: UpdateInfo = {
       currentVersion,
       availableVersion,
-      releaseIdentity:
-        parseUpdateIdentity(
-          update.rawJson?.releaseIdentity,
-          availableVersion,
-        ) ?? getPublishedIdentity(availableVersion),
+      releaseIdentity,
+      hasWindowsPortable:
+        releaseIdentity?.remoteRevision != null &&
+        portable?.["windows-x86_64"]?.url ===
+          `${FORK_RELEASES_URL}/download/${tag}/CC-Switch-Remote-${tag}-Windows-Portable.zip`,
       notes: update.body,
       pubDate: update.date,
     };

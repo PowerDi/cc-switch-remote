@@ -156,29 +156,45 @@ function commandStrings(files: ts.SourceFile[]) {
   return sites;
 }
 
+// Pre-v4.0.52 fork IPC surface. Match the entire set of unreferenced commands
+// and their wrappers so additions, removals and newly used entries all surface.
+const remoteCompatibilityCommands = {
+  // SSH command previews, helper JSON parsing and explicit session teardown.
+  remote_build_status_command: ["remoteApi.buildStatusCommand"],
+  remote_build_helper_install_command: ["remoteApi.buildHelperInstallCommand"],
+  remote_parse_helper_response: [],
+  remote_close_session: ["remoteApi.closeSession"],
+  // Older clients can still read, write and extract shared snippets.
+  remote_get_common_config_snippet: [],
+  remote_set_common_config_snippet: [],
+  remote_extract_common_config_snippet: [],
+  // The helper returns a stable unsupported response without writing settings.
+  remote_update_toml_common_config_snippet: [],
+  remote_get_stream_check_config: [],
+  remote_save_stream_check_config: [],
+};
+
 describe("Tauri command registry", () => {
-  it("registers only commands the frontend reaches through a used wrapper", () => {
+  it("reaches every registered command outside the fork compatibility surface", () => {
     const files = frontendFiles(path.join(ROOT, "src"));
     const sites = commandStrings(files);
     const index = identifiersByName(files);
-    const unreached = registeredCommands().flatMap((command) => {
+    const unreached: Record<string, string[]> = {};
+    for (const command of registeredCommands()) {
       const wrappers = sites
         .filter((site) => site.matches(command))
         .map((site) => enclosingWrapper(site.node));
       const reached = wrappers.some(
         (wrapper) => wrapper === undefined || isReferenced(wrapper, index),
       );
-      if (reached) return [];
-      const via = wrappers.map(
+      if (reached) continue;
+      unreached[command] = wrappers.map(
         (w) => (w!.object ? `${w!.object}.` : "") + w!.name.text,
       );
-      return [
-        via.length ? `${command} (only via unused ${via.join(", ")})` : command,
-      ];
-    });
+    }
     expect(
       unreached,
-      "These commands are registered in lib.rs generate_handler! but nothing under src/ reaches them: either no string names them, or every function naming them is itself never used. Delete the command (and its registration and wrapper), or call it from the frontend.",
-    ).toEqual([]);
+      "Unreached Tauri commands and their unused wrappers must match the fork contract exactly. Wire new commands into the frontend and review any change to existing compatibility APIs.",
+    ).toEqual(remoteCompatibilityCommands);
   });
 });

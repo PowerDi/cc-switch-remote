@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   settings: undefined as
     | {
         firstRunNoticeConfirmed?: boolean;
+        onboardingTourSeen?: boolean;
         newLayoutNoticeConfirmed?: boolean;
         whatsNewSeenVersion?: string;
       }
@@ -51,7 +52,10 @@ function renderDialog() {
 describe("NewLayoutDialog", () => {
   beforeEach(() => {
     mocks.version = "4.0.21-remote.1";
-    mocks.settings = { firstRunNoticeConfirmed: true };
+    mocks.settings = {
+      firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
+    };
     mocks.save.mockReset().mockResolvedValue(true);
     mocks.openExternal.mockReset().mockResolvedValue(undefined);
     mocks.getAll
@@ -107,6 +111,7 @@ describe("NewLayoutDialog", () => {
   it("stays closed once confirmed", async () => {
     mocks.settings = {
       firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
       newLayoutNoticeConfirmed: true,
     };
     renderDialog();
@@ -134,6 +139,7 @@ describe("NewLayoutDialog", () => {
     mocks.version = "99.0.0";
     mocks.settings = {
       firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
       whatsNewSeenVersion: "upstream:4.0.21",
     };
     renderDialog();
@@ -161,12 +167,13 @@ describe("NewLayoutDialog", () => {
       </QueryClientProvider>,
     );
     fireEvent.click(
-      await screen.findByRole("button", { name: "firstRunNotice.confirm" }),
+      await screen.findByRole("button", { name: "tutorial.skip" }),
     );
     await waitFor(() =>
       expect(mocks.save).toHaveBeenCalledWith(
         expect.objectContaining({
           firstRunNoticeConfirmed: true,
+          onboardingTourSeen: true,
           newLayoutNoticeConfirmed: true,
           whatsNewSeenVersion: "upstream:4.0.21",
         }),

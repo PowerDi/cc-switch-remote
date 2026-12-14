@@ -56,6 +56,7 @@ import {
 import { useStreamCheck } from "@/hooks/useStreamCheck";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import { ProviderEmptyState } from "@/components/providers/ProviderEmptyState";
+import { UnreadableEntriesNotice } from "@/components/common/UnreadableEntriesNotice";
 import {
   useCurrentOmoProviderId,
   useCurrentOmoSlimProviderId,
@@ -611,10 +612,22 @@ export function ProviderList({
     );
   }
 
+  // The helper has no unreadable-entry API. Keep both reads and deletion local.
+  const unreadableNotice = isLocalTarget && (
+    <UnreadableEntriesNotice
+      key={appId}
+      queryKey={["providers", appId, targetKey, "unreadable"]}
+      load={() => providersApi.getUnreadable(appId)}
+      remove={(id) => providersApi.delete(id, appId, target)}
+      invalidate={[["providers", appId, targetKey]]}
+    />
+  );
+
   if (sortedProviders.length === 0 && !dshAccountCard) {
     return (
       <div className="space-y-4">
         {piStateErrorNotice}
+        {unreadableNotice}
         <ProviderEmptyState
           appId={appId}
           onCreate={isPiFamilyApp(appId) ? undefined : onCreate}
@@ -747,6 +760,7 @@ export function ProviderList({
   return (
     <div className="space-y-4">
       {piStateErrorNotice}
+      {unreadableNotice}
       {searchSlot && createPortal(searchField, searchSlot)}
       {showListHeader && (
         <div

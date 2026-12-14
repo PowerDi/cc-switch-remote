@@ -49,7 +49,7 @@ pub(crate) fn require_failover_provider(
 }
 
 pub(crate) fn queue(state: &AppState, app_type: &str) -> Result<Vec<FailoverQueueItem>, String> {
-    let app_enum = require_failover_app(&app_type)?;
+    let app_enum = require_failover_app(app_type)?;
     let queue = state.db.get_failover_queue(&app_enum)?;
     if !matches!(app_enum, AppType::Codex | AppType::Agy) {
         return Ok(queue);

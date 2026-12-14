@@ -203,6 +203,7 @@ export const CopilotAuthSection: React.FC<CopilotAuthSectionProps> = ({
     "copilot",
     accounts.map((account) => account.id),
     (data) => (data as CopilotQuota).plan,
+    target,
   );
 
   if (mode === "select") {

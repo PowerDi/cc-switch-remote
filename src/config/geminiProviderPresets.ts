@@ -522,7 +522,7 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
   {
     name: "88API",
     websiteUrl: "https://88api.net",
-    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
+    apiKeyUrl: "https://88api.net/sign-up",
     settingsConfig: {
       env: {
         GOOGLE_GEMINI_BASE_URL: "https://api.88api.net",
@@ -535,8 +535,6 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "88API",
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "88api",
     endpointCandidates: ["https://api.88api.net", "https://88api.net"],
     icon: "88api",
   },
@@ -573,8 +571,8 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527.codes",
+    apiKeyUrl: "https://9527.codes/register",
     settingsConfig: {
       env: {
         GOOGLE_GEMINI_BASE_URL: "https://9527.codes",

@@ -115,7 +115,7 @@ export function StackSettingsSheet({
           <SheetDescription>{APP_DISPLAY_NAME.codex}</SheetDescription>
         </SheetHeader>
         <SheetBody className="space-y-3">
-          <CodexPauseOfficialLoginSection />
+          {target.type === "local" && <CodexPauseOfficialLoginSection />}
           <p className="text-caption text-fg-2">
             {t("mode.stackSettings.subagentDescription")}
           </p>

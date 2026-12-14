@@ -188,6 +188,7 @@ describe("WorkBuddyAccountSection", () => {
       "workbuddy_account",
       undefined,
       undefined,
+      undefined,
       { queryKeyScope: "cn" },
     );
     const current = screen.getByText("u-1").parentElement!;

@@ -1786,7 +1786,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   {
     name: "88API",
     websiteUrl: "https://88api.net",
-    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
+    apiKeyUrl: "https://88api.net/sign-up",
     settingsConfig: {
       baseUrl: "https://api.88api.net",
       apiKey: "",
@@ -1849,8 +1849,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527.codes",
+    apiKeyUrl: "https://9527.codes/register",
     settingsConfig: {
       baseUrl: "https://9527.codes",
       apiKey: "",

@@ -1347,7 +1347,10 @@
         "malformed-toml": "無効な TOML",
         "unsupported-sql-shape": "未対応の SQL 構造"
       }
-    }
+    },
+    "configDirectoryOverride": "カスタム設定ディレクトリ",
+    "oneClickInstall": "ワンクリックインストール",
+    "saveFailed": "保存に失敗しました。もう一度お試しください"
   },
   "apps": {
     "claude": "Claude",
@@ -2010,19 +2013,13 @@
       "teamorouter": "TeamoRouter なら 1 つのキーで Claude Code から Opus 5.5・Sonnet 5.5・Fable 5.1 を利用でき、Opus 5.5 は公式価格の約 28%、従量課金、Anthropic ネイティブプロトコル対応です。このリンクから登録した CC Switch Remote ユーザーは、$10 / $20 / $50 の初回チャージで 10% のクレジットが追加されます！",
       "ppio": "PPIO は中国有数の独立系 Agentic Cloud プロバイダーで、API キー 1 つで主要なオープンソースモデルをすべて利用できます。このリンクから登録し実名認証を完了すると、¥10 のクーポンがもらえます。",
       "xycai": "XycAi はエンタープライズグレードのトークンファクトリー：200+ のグローバルモデルにワンクリック接続、SLA 自動補償、異常キャッシュは 100% 返金！",
-      "9527code": "9527 CODE はエンタープライズ級のフルスペック AI 中継プラットフォームで、Claude Code や Codex などの主要モデルに高速・安定した中継サービスを提供します。1 年間の継続運営、サービス安定性 99.9%、7×24 時間の有人技術サポート。新規ユーザーはサポートへのご連絡で体験クレジットを進呈、紹介キャッシュバックは上限なし！",
-      "soleapi": "SoleAPI は開発者と企業向けの AI モデルゲートウェイ。API キー 1 つで Claude・GPT・Gemini など 30 以上の主要モデルを利用でき、OpenAI / Anthropic プロトコルにネイティブ対応。リアルタイムのスマートルーティングとミリ秒単位の自動切替で可用性 99.99%、24 時間 365 日サポート。専用リンクから登録すると無料のお試しクレジット、友人招待で継続的なキャッシュバック！",
-      "fluxa": "FluxA と Baidu AI Cloud が共同で提供する AgenticPlan は、AI エージェントがモデル・API・ツールを自ら購入し、管理し、利用できるようにします。百度千帆 TokenPlan を最大 40% オフで含み、DeepSeek V4・GLM 5.2・Kimi などの主力モデルを利用可能。さらに FluxA AgentMarket の API クレジットが付き、検索・データ取得・ソーシャルメディア・金融・暗号資産・画像生成・動画など 13,000 以上の有料 API を利用できます。",
-      "88api": "88API は香港企業が運営するワンストップのマルチモデル API プラットフォームで、統一インターフェースからテキスト・画像・音声・動画モデルを利用できます。主要な国際決済方法に対応し、請求書の発行も可能で、エンタープライズ級の安定したサービスを提供します。専用リンクから登録すると特典クレジットがもらえます！",
       "modelflare": "Modelflare は安定・低コストの AI モデルゲートウェイで、1 つのキーで GPT、Claude、Gemini、Grok などの主要モデルを利用できます。CC Switch Remote ユーザー限定特典：初回チャージ時にクーポンコード \"CCSWITCH\" を入力すると 10% オフ！",
       "alltokens": "AllTokens は「安定を基に、誠実を本に」を掲げ、すべての AI 呼び出しを安定的で正直、安心して任せられるものにすることを目指しています。信頼できるサービスと透明な課金で、GPT、Claude、Gemini、Grok、DeepSeek、GLM、Kimi などの主要モデルを 1 つのプラットフォームで利用でき、従量課金と利用上限の設定に対応しています。登録で 1 ドル分のお試しクレジットを進呈！",
       "alltokens_si": "AllTokens SI は「安定を基に、誠実を本に」を掲げる、企業向けの AI トークン中継・チーム協業プラットフォームです。メンバー、キー、使用量、残高を企業コンソールで一元管理し、明確な権限と利用上限の設定により、チームの利用を追跡可能で安心して管理できます。",
       "openmodel": "OpenModel は Codex と Claude Code 向けにクライアント専用割引を提供し、対応モデルを Codex 経由で最大 90% オフ、Claude Code 経由で最大 60% オフで利用できます。CC Switch Remote ユーザーはこのリンクから登録し、プロモコード \"cc-switch\" を使うと初回チャージが 10% オフになります！",
       "grooroute": "GrooRoute Pro は OpenAI、Claude、DeepSeek などの主要モデルに対応する信頼性の高い AI API 中継プラットフォームで、従量課金とサブスクリプションに対応しています。CC Switch Remote ユーザーはこのリンクから登録すると 5 元分の無料お試しクレジットがもらえます！",
       "buytoken": "BuyToken は Claude Code、Codex、DeepSeek などの中継サービスを提供し、エンタープライズ級の同時実行と迅速な請求書発行に対応、安定して長く続くサービスを目指しています。CC Switch Remote ユーザーはこのリンクから登録すると 3 元分のお試しクレジットを受け取れ、初回チャージは 10% オフになります！",
-      "ospreyai": "ACS OspreyAI は開発者と企業向けのワンストップ・マルチモデル API サービスプラットフォームです。1 つの API Key で Claude、Gemini、GPT、GLM、Kimi、Qwen、DeepSeek、Tencent Hunyuan など国内外の主要モデルを呼び出せます。OpenAI、Anthropic などの主要 API プロトコルに対応し、Claude Code、Codex、OpenCode、Pi、Hermes などの主要 AI ツールでも利用できます。海外モデルは公式価格より 20〜40%、中国国内モデルは 30〜50% お得です。チャージと請求の一元化、使用量の確認、モデルの柔軟な切り替えに対応し、AI アプリ開発、コンテンツ制作、自動化ワークフローなどに適しています。このリンクからアカウントを作成すると特典を受けられ、国内外の主要モデルにすぐ接続できます。",
-      "dit": "DIT.ai は、複数プロバイダーを低コストでルーティングする AI トークン取引マーケットです。OpenAI 互換の API 1 つで GPT、Claude、Gemini、DeepSeek、Grok、Llama など 50 以上の主要モデルを利用でき、160 以上のルートでプロバイダーがリアルタイムに競い合うため、通常は公式価格より 30〜70% 安くなります。CC Switch Remote ユーザーはこのリンクから登録し、プロモコード \"ccswitch\" を使うと 5 ドル分のウェルカムクーポンを受け取れます！",
-      "vapi": "V-API は 3 年の実績を持つブランドで、個人・開発者・企業向けに安定・高速・安全な高品質 LLM API サービスを提供し、契約締結と正規の請求書発行（普通 / 専用）に対応しています。CC Switch Remote ユーザーはこのリンクから登録すると、初回注文が 2 元引きのうえ 10% オフになります！"
+      "ospreyai": "ACS OspreyAI は開発者と企業向けのワンストップ・マルチモデル API サービスプラットフォームです。1 つの API Key で Claude、Gemini、GPT、GLM、Kimi、Qwen、DeepSeek、Tencent Hunyuan など国内外の主要モデルを呼び出せます。OpenAI、Anthropic などの主要 API プロトコルに対応し、Claude Code、Codex、OpenCode、Pi、Hermes などの主要 AI ツールでも利用できます。海外モデルは公式価格より 20〜40%、中国国内モデルは 30〜50% お得です。チャージと請求の一元化、使用量の確認、モデルの柔軟な切り替えに対応し、AI アプリ開発、コンテンツ制作、自動化ワークフローなどに適しています。このリンクからアカウントを作成すると特典を受けられ、国内外の主要モデルにすぐ接続できます。"
     },
     "presets": {
       "ucloud": "Compshare",
@@ -3619,7 +3616,7 @@
       "addModel": "モデルを追加",
       "noModels": "モデル未設定。このプロバイダーに切り替えてもデフォルトモデルは更新されません。",
       "modelId": "モデル ID",
-      "modelIdPlaceholder": "anthropic/claude-opus-4-8",
+      "modelIdPlaceholder": "anthropic/claude-opus-5",
       "modelName": "表示名",
       "modelNamePlaceholder": "Claude Opus 4.8",
       "contextLength": "コンテキスト長",
@@ -5184,7 +5181,8 @@
       "homepage": "ホームページ",
       "docs": "ドキュメント"
     },
-    "resync": "ここのスイッチで各アプリの設定を書き直す"
+    "resync": "ここのスイッチで各アプリの設定を書き直す",
+    "remoteResyncUnsupported": "この管理対象ではアプリごとに MCP 設定を書き換えられません。ホストで手動同期してください。"
   },
   "skillsPage": {
     "noun": "Skill",
@@ -6059,7 +6057,8 @@
         "helperUnsupported": "現在のリモート Helper は環境チェックをサポートしていません。tools capability を含む新しい Helper をインストールしてください。",
         "toolsTitle": "リモート環境チェック更新",
         "toolsDescription": "リモートサーバー上の Claude Code、Codex、Gemini、OpenCode、OpenClaw、Hermes を確認します",
-        "loadToolsFailed": "リモート環境チェックに失敗しました"
+        "loadToolsFailed": "リモート環境チェックに失敗しました",
+        "toolsMovedHint": "選択した管理対象のツールは「アプリ」ページでインストール、更新できます。"
       },
       "general": {
         "loading": "リモート設定を読み込んでいます...",
@@ -6079,7 +6078,9 @@
         "directory": {
           "description": "これらの上書き設定は選択中のリモートホストに保存され、ローカルのディレクトリは読み取り・変更しません。",
           "appConfigUnsupported": "CC Switch Remote データディレクトリの上書きは、リモート移行ではまだ利用できません。リモートデータは引き続きリモート Helper の現在のデータディレクトリで管理されます。",
-          "saved": "リモート設定ディレクトリを保存しました"
+          "saved": "リモート設定ディレクトリを保存しました",
+          "loadAppConfigFailed": "リモートホストの CC Switch Remote 設定ディレクトリを読み込めませんでした",
+          "saveAppConfigFailed": "リモートホストの CC Switch Remote 設定ディレクトリを保存できませんでした"
         },
         "unsupported": {
           "title": "リモートではまだ未接続です",
@@ -6102,7 +6103,14 @@
         "appModeChecking": "SSH でリモート Helper のモード切替機能を確認しています…",
         "appModeCheckFailed": "リモートのモード切替機能を確認できませんでした：{{error}}。未対応とは限りません。更新して再試行してください。",
         "appModeCheckUnavailable": "リモート Helper を現在利用できません",
-        "appModeUnsupported": "現在のリモート Helper はアプリごとの直結 / ルーティング / スタックモード切替に対応していません。app-mode capability を含む新しい Helper に更新してください。"
+        "appModeUnsupported": "現在のリモート Helper はアプリごとの直結 / ルーティング / スタックモード切替に対応していません。app-mode capability を含む新しい Helper に更新してください。",
+        "unsupported": "ルーティングの設定にはリモート Helper を routing-config 対応版に更新してください。",
+        "runtimeUnsupported": "現在のリモート Helper はルーティング設定の読み書きのみ可能です。サービスの起動、停止、状態確認には routing-runtime 対応版に更新してください。",
+        "globalProxyHint": "リモートホストの Helper とルーティングサービスが外部への接続に使うプロキシです。ローカルの設定は変わりません。",
+        "failoverRemoteHint": "リモートホストのフェイルオーバーキューと自動切り替えを設定します。ローカルのルーティング設定は変わりません。"
+      },
+      "usage": {
+        "unsupported": "使用状況を表示するには、リモート Helper を usage 対応版に更新してください。"
       }
     },
     "errors": {
@@ -6151,7 +6159,9 @@
       "capabilities": "リモート機能サポート",
       "missingCapabilities": "不足している機能サポート",
       "noCapabilities": "機能サポート情報が返されていません",
-      "supportedCapabilities": "{{count}} 件サポート済み"
+      "supportedCapabilities": "{{count}} 件サポート済み",
+      "helperBuild": "ビルド {{build}}",
+      "helperLatestBuild": "最新ビルド {{build}}"
     },
     "capabilities": {
       "providers": "プロバイダー",
@@ -6197,6 +6207,10 @@
         "title": "リモートルーティングサービス"
       }
     },
-    "unsupportedUsageRead": "リモートヘルパーは、この使用量の照会にまだ対応していません。"
+    "unsupportedUsageRead": "リモートヘルパーは、この使用量の照会にまだ対応していません。",
+    "unsupportedFeature": "この機能はローカルでのみ利用できます。",
+    "apps": {
+      "unsupported": "このアプリを管理するにはリモート Helper を更新してください。"
+    }
   }
 }

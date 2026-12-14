@@ -1029,7 +1029,7 @@ requires_openai_auth = true`,
   {
     name: "88API",
     websiteUrl: "https://88api.net",
-    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
+    apiKeyUrl: "https://88api.net/sign-up",
     category: "aggregator",
     auth: generateThirdPartyAuth(""),
     config: generateThirdPartyConfig(
@@ -1038,8 +1038,6 @@ requires_openai_auth = true`,
       "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://api.88api.net/v1", "https://88api.net/v1"],
-    isPartner: true,
-    partnerPromotionKey: "88api",
     icon: "88api",
   },
   {
@@ -1070,8 +1068,8 @@ requires_openai_auth = true`,
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527.codes",
+    apiKeyUrl: "https://9527.codes/register",
     category: "aggregator",
     auth: generateThirdPartyAuth(""),
     config: generateThirdPartyConfig(

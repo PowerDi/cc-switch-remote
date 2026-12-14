@@ -4,7 +4,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { OnboardingTour, type TourPage } from "@/components/OnboardingTour";
 import { useSettingsQuery } from "@/lib/query";
 import { settingsApi } from "@/lib/api";
-import { markSeen } from "@/lib/whatsNew";
+import { markBuildSeen } from "@/lib/whatsNew";
 import {
   tourReplacesWhatsNew,
   useOnboardingTourRequest,
@@ -53,7 +53,7 @@ export function FirstRunNoticeDialog({
       // firstRunNoticeConfirmed 一起写，降级回旧版也不再弹欢迎框。
       const whatsNew = tourReplacesWhatsNew(settings)
         ? {
-            whatsNewSeenVersion: markSeen(
+            whatsNewSeenVersion: markBuildSeen(
               settings.whatsNewSeenVersion,
               await getVersion().catch(() => undefined),
             ),

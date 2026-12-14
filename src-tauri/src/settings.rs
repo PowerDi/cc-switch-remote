@@ -3,8 +3,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
 use crate::app_config::AppType;
@@ -1387,15 +1386,6 @@ fn settings_transaction() -> MutexGuard<'static, ()> {
 // every reader can recover the same committed value instead of using defaults.
 fn read_settings() -> RwLockReadGuard<'static, AppSettings> {
     settings_store().read().unwrap_or_else(|poisoned| {
-        let guard = poisoned.into_inner();
-        settings_store().clear_poison();
-        log::warn!("设置锁已毒化，使用恢复值");
-        guard
-    })
-}
-
-fn write_settings() -> RwLockWriteGuard<'static, AppSettings> {
-    settings_store().write().unwrap_or_else(|poisoned| {
         let guard = poisoned.into_inner();
         settings_store().clear_poison();
         log::warn!("设置锁已毒化，使用恢复值");

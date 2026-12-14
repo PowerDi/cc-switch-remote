@@ -90,7 +90,7 @@ describe("provider switch result transport", () => {
       );
       const client = createTestQueryClient();
       const statusKey = ["managed-auth-status", "xai_oauth"];
-      const quotaKey = ["subscription", "quota", "grokbuild"];
+      const quotaKey = ["subscription", "quota", "local", "grokbuild"];
       client.setQueryData(statusKey, { accounts: [] });
       client.setQueryData(quotaKey, { success: true, tiers: [] });
       const wrapper = ({ children }: { children: ReactNode }) => (
@@ -143,7 +143,7 @@ describe("provider switch result transport", () => {
     const client = createTestQueryClient();
     const statusKey = ["managed-auth-status", "claude_official"];
     const defaultPlanKey = ["claude_official", "default_plan"];
-    const quotaKey = ["subscription", "quota", "claude"];
+    const quotaKey = ["subscription", "quota", "local", "claude"];
     client.setQueryData(statusKey, { accounts: [] });
     client.setQueryData(defaultPlanKey, { subscriptionType: "pro" });
 

@@ -1,3 +1,4 @@
+import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
 import type { ManagementTarget } from "@/lib/api/remote";
 import { settingsApi } from "@/lib/api";
 import {
@@ -273,9 +274,12 @@ function MainDirectory({
     authNeedsAttention,
   } = useSidebarStatus(target);
   // 顺序跟应用页拖出来的一致
-  const apps = orderAppIds(settings?.appOrder).filter(
-    (app) => visibleApps[app],
-  );
+  const { orderedApps } = useAppDisplayOrder(settings, i18n?.language, {
+    enabled: target.type === "local",
+  });
+  const apps = (
+    target.type === "local" ? orderedApps : orderAppIds(settings?.appOrder)
+  ).filter((app) => visibleApps[app]);
   const onAppPage = isAppPage(view);
 
   // 选了的项里是 0 的不写（没配定价时金额总是 0）；命中率在今天还没有请求时不写；

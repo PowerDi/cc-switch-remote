@@ -556,7 +556,7 @@ describe("App integration with MSW", () => {
     renderApp(App);
 
     fireEvent.click(await screen.findByText("Server A"));
-    fireEvent.click(navButton("Skills"));
+    fireEvent.click(navButton("nav.skills"));
     await waitFor(() =>
       expect(screen.getByTestId("skills-management-target")).toHaveTextContent(
         "server-a",
@@ -722,7 +722,7 @@ describe("App integration with MSW", () => {
         queryKey: ["managed-auth-status", "xai_oauth"],
       });
       expect(invalidateSpy).toHaveBeenCalledWith({
-        queryKey: ["subscription", "quota", "grokbuild"],
+        queryKey: ["subscription", "quota", "local", "grokbuild"],
       });
     });
   });
@@ -789,7 +789,7 @@ describe("App integration with MSW", () => {
         queryKey: ["managed-auth-status", "agy_oauth"],
       });
       expect(invalidateSpy).toHaveBeenCalledWith({
-        queryKey: ["subscription", "quota", "agy"],
+        queryKey: ["subscription", "quota", "local", "agy"],
       });
       expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: ["agy_oauth", "last_quota"],
@@ -813,10 +813,10 @@ describe("App integration with MSW", () => {
       ),
     );
     const keys = [
-      ["opencodeLiveProviderIds"],
-      ["opencodeDefaultModel"],
-      ["omo", "current-provider-id"],
-      ["omo-slim", "current-provider-id"],
+      ["opencodeLiveProviderIds", "local"],
+      ["opencodeDefaultModel", "local"],
+      ["omo", "current-provider-id", "local"],
+      ["omo-slim", "current-provider-id", "local"],
     ];
     for (const key of keys) client.setQueryData(key, "old-value");
     emitTauriEvent("provider-switched", {

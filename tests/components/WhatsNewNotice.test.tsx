@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   settings: undefined as
     | {
         firstRunNoticeConfirmed?: boolean;
+        onboardingTourSeen?: boolean;
         newLayoutNoticeConfirmed?: boolean;
         whatsNewSeenVersion?: string;
       }
@@ -104,6 +105,7 @@ describe("WhatsNewNotice fork baseline routing", () => {
     mocks.revision = 1;
     mocks.settings = {
       firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
       newLayoutNoticeConfirmed: true,
       whatsNewSeenVersion: "4.0.9",
     };
@@ -206,6 +208,7 @@ describe("WhatsNewNotice fork baseline routing", () => {
   it("waits while the new layout dialog is showing", async () => {
     mocks.settings = {
       firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
       whatsNewSeenVersion: "4.0.9",
     };
     renderNotice();
@@ -218,6 +221,7 @@ describe("WhatsNewNotice fork baseline routing", () => {
   it("shows when the new layout dialog does not apply", async () => {
     mocks.settings = {
       firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
       whatsNewSeenVersion: "4.0.9",
     };
     mocks.getAll.mockResolvedValue({});

@@ -21,6 +21,7 @@ import { toast } from "@/lib/toast";
 import { getVersion } from "@tauri-apps/api/app";
 import { providersApi, settingsApi } from "@/lib/api";
 import { useUpdate } from "@/contexts/UpdateContext";
+import { isWindows } from "@/lib/platform";
 import { Badge } from "@/components/ui/badge";
 import { WhatsNewDialog } from "@/components/WhatsNewDialog";
 import { startOnboardingTour } from "@/lib/onboardingTour";
@@ -172,12 +173,26 @@ export function AboutSection({
     }
   }, []);
 
+  const directPortableDownload =
+    isPortable && isWindows() && updateInfo?.hasWindowsPortable;
+
   const handleCheckUpdate = useCallback(async () => {
     if (hasUpdate) {
       if (isPortable) {
+        if (directPortableDownload && updateInfo) {
+          try {
+            await settingsApi.openPortableUpdateDownload(
+              updateInfo.availableVersion,
+            );
+            return;
+          } catch (error) {
+            console.warn(
+              "[AboutSection] Opening portable archive failed",
+              error,
+            );
+          }
+        }
         try {
-          // Do not call the legacy Rust URL constructor. The actual release page
-          // also lets the user choose the correct portable architecture explicitly.
           await settingsApi.openExternal(
             updateReleasePageUrl(
               updateInfo?.availableVersion ?? "",
@@ -230,7 +245,15 @@ export function AboutSection({
         closeButton: true,
       });
     }
-  }, [checkUpdate, hasUpdate, isPortable, resetDismiss, t, updateInfo]);
+  }, [
+    checkUpdate,
+    directPortableDownload,
+    hasUpdate,
+    isPortable,
+    resetDismiss,
+    t,
+    updateInfo,
+  ]);
 
   const buildIdentity = getBuildIdentity(version);
   const displayVersion = buildIdentity
@@ -348,7 +371,7 @@ export function AboutSection({
           {updateInfo.notes && (
             <p className="line-clamp-3 text-fg-2">{updateInfo.notes}</p>
           )}
-          {isPortable && (
+          {isPortable && !directPortableDownload && (
             <p className="text-fg-2">{t("settings.portableUpdateHint")}</p>
           )}
           {/* 开关开着时说明后台下载到哪一步了，不然看上去和没开一样 */}

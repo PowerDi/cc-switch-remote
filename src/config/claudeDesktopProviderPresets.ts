@@ -659,7 +659,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
   {
     name: "88API",
     websiteUrl: "https://88api.net",
-    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
+    apiKeyUrl: "https://88api.net/sign-up",
     category: "aggregator",
     baseUrl: "https://api.88api.net",
     mode: "direct",
@@ -671,8 +671,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
       true,
     ),
     endpointCandidates: ["https://api.88api.net", "https://88api.net"],
-    isPartner: true,
-    partnerPromotionKey: "88api",
     icon: "88api",
   },
   {
@@ -695,8 +693,8 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527.codes",
+    apiKeyUrl: "https://9527.codes/register",
     category: "aggregator",
     baseUrl: "https://9527.codes",
     mode: "direct",

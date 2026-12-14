@@ -28,7 +28,7 @@ vi.mock("@/lib/query", () => ({
   useSettingsQuery: () => ({ data: mocks.settings }),
 }));
 vi.mock("@tauri-apps/api/app", () => ({
-  getVersion: async () => "4.0.25",
+  getVersion: async () => "4.0.21-remote.2",
 }));
 
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
@@ -106,7 +106,7 @@ describe("FirstRunNoticeDialog", () => {
         onboardingTourSeen: true,
         firstRunNoticeConfirmed: true,
         newLayoutNoticeConfirmed: true,
-        whatsNewSeenVersion: "4.0.25",
+        whatsNewSeenVersion: "upstream:4.0.21",
       }),
     );
   });
@@ -147,7 +147,7 @@ describe("FirstRunNoticeDialog", () => {
       expect(mocks.save).toHaveBeenCalledWith(
         expect.objectContaining({
           newLayoutNoticeConfirmed: true,
-          whatsNewSeenVersion: "4.0.25",
+          whatsNewSeenVersion: "upstream:4.0.21",
         }),
       ),
     );

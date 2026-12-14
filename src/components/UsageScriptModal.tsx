@@ -13,7 +13,10 @@ import {
   type ManagementTarget,
 } from "@/lib/api";
 import { copilotGetUsageForTarget } from "@/lib/api/copilot";
-import { LOCAL_MANAGEMENT_TARGET } from "@/lib/managementTarget";
+import {
+  getManagementTargetKey,
+  LOCAL_MANAGEMENT_TARGET,
+} from "@/lib/managementTarget";
 import { useSettingsQuery } from "@/lib/query";
 import { subscriptionKeys } from "@/lib/query/subscription";
 import { usageScriptResultKey } from "@/lib/query/usage";
@@ -253,7 +256,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const connectionEpoch = useTargetConnectionEpoch(target);
-  const { data: settingsData } = useSettingsQuery();
+  const { data: settingsData } = useSettingsQuery(target);
   const usageResultQueryKey = usageScriptResultKey(provider.id, appId, target);
   const [showUsageConfirm, setShowUsageConfirm] = useState(false);
   const isDarkMode = useDarkMode();
@@ -640,7 +643,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       // 官方订阅额度模板使用 CLI/OAuth 凭据和官方 API
       if (selectedTemplate === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION) {
         const { subscriptionApi } = await import("@/lib/api/subscription");
-        const quota = await subscriptionApi.getQuota(appId, target);
+        const quota = grokBoundAccountId
+          ? await subscriptionApi.getXaiOauthQuota(grokBoundAccountId, target)
+          : await subscriptionApi.getQuota(appId, target);
         if (quota.success && quota.tiers.length > 0) {
           const summary = quota.tiers
             .map((tier) => `${tier.name}: ${Math.round(tier.utilization)}%`)
@@ -649,13 +654,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             duration: 3000,
             closeButton: true,
           });
-          const key =
-            target.type === "remote" ? `remote:${target.profile.id}` : "local";
+          const key = grokBoundAccountId
+            ? subscriptionKeys.xaiOauthQuota(grokBoundAccountId, target)
+            : subscriptionKeys.quota(appId, getManagementTargetKey(target));
           queryClient.setQueryData(
-            withConnectionEpoch(
-              subscriptionKeys.quota(appId, key),
-              connectionEpoch,
-            ),
+            withConnectionEpoch(key, connectionEpoch),
             quota,
           );
         } else {

@@ -1,6 +1,6 @@
 {
   "app": {
-    "title": "CC Switch",
+    "title": "CC Switch Remote",
     "description": "Der All-in-One-Assistent für Claude Code, Codex & Gemini CLI"
   },
   "common": {
@@ -49,7 +49,8 @@
     "collapse": "Einklappen",
     "more": "Mehr",
     "retry": "Erneut versuchen",
-    "required": "erforderlich"
+    "required": "erforderlich",
+    "toggleTheme": "Design wechseln"
   },
   "firstRunNotice": {
     "title": "Willkommen bei CC Switch",
@@ -119,7 +120,8 @@
     "show": "API-Schlüssel anzeigen",
     "hide": "API-Schlüssel ausblenden",
     "copied": "API-Schlüssel kopiert",
-    "copyFailed": "API-Schlüssel konnte nicht kopiert werden"
+    "copyFailed": "API-Schlüssel konnte nicht kopiert werden",
+    "keepCurrentPlaceholder": "Leer lassen, um den aktuellen API-Schlüssel zu behalten."
   },
   "jsonEditor": {
     "mustBeObject": "Die Konfiguration muss ein JSON-Objekt sein, kein Array oder anderer Typ",
@@ -316,7 +318,8 @@
         "modelIssue": "Modell {{model}}: {{reason}}",
         "caCertPath": "CA-Zertifikat (optional)",
         "caCertPathHelp": "Wenn der Endpunkt ein selbstsigniertes oder internes Zertifikat verwendet, geben Sie den Pfad zur PEM-Datei an.",
-        "caCertDirectOnly": "Mit einem CA-Zertifikat kann diese Karte nur direkt verbinden; sie kann weder als Route dienen noch an der Aggregation teilnehmen."
+        "caCertDirectOnly": "Mit einem CA-Zertifikat kann diese Karte nur direkt verbinden; sie kann weder als Route dienen noch an der Aggregation teilnehmen.",
+        "envFileHint": "Beim Start über „Terminal öffnen“ übergibt CC Switch Remote API-Schlüssel und Endpunkt nur an diesen agy-Prozess. Es schreibt sie nicht in eine Datei. Weitere Umgebungsvariablen werden nicht angewendet."
       },
       "gemini": {
         "model": "Modell",
@@ -429,7 +432,9 @@
         "active": "Das lokale Routing von Claude Desktop läuft – {{address}}:{{port}}",
         "inactive": "Schalten Sie das lokale Routing von Claude Desktop für Anbieter ein, die Modellzuordnung oder Formatkonvertierung benötigen. Konfigurierte Adresse: {{address}}:{{port}}"
       }
-    }
+    },
+    "modelMappingOffHint": "Der Direktmodus erfordert Unterstützung für die drei Rollen-IDs von Claude Desktop (claude-sonnet-*, claude-opus-*, claude-haiku-*). Aktivieren Sie die Zuordnung für andere Namen und ältere IDs wie claude-3-5-sonnet-….",
+    "modelMappingOnHint": "Claude Desktop akzeptiert nur claude-sonnet-*, claude-opus-* und claude-haiku-*. CC Switch Remote ordnet diese Rollen den Modellen des Anbieters zu und hält dabei das lokale Routing aktiv."
   },
   "notifications": {
     "providerAdded": "Anbieter hinzugefügt",
@@ -485,7 +490,8 @@
       "migrationFinished": "{{count}} alte Sitzungen migriert. Starten Sie Codex neu, um sie fortzusetzen.",
       "migrationFailed": "Alte Sitzungen konnten nicht migriert werden: {{error}}. CC Switch versucht es beim nächsten Start erneut."
     },
-    "agyRestartRequired": "Gewechselt. Neu gestartete agy-Sitzungen nutzen es sofort; starten Sie die Antigravity-Desktop-App neu, damit es dort wirksam wird"
+    "agyRestartRequired": "Gewechselt. Neu gestartete agy-Sitzungen nutzen es sofort; starten Sie die Antigravity-Desktop-App neu, damit es dort wirksam wird",
+    "officialBlockedByRemoteRouting": "Bei aktivem Remote-Routing ist der Wechsel zu offiziellen Anbietern gesperrt. Ihre Nutzung über Remote-Routing kann zur Kontosperrung führen."
   },
   "confirm": {
     "deleteProvider": "Anbieter löschen",
@@ -652,6 +658,10 @@
           "debug": "Detaillierte Informationen inkl. SSE-Stream und Anfrage/Antwort",
           "trace": "Alle Protokolle, am ausführlichsten"
         }
+      },
+      "modelTest": {
+        "title": "Modelltest",
+        "description": "Verbindungstest für Modelle konfigurieren"
       }
     },
     "language": "Sprache",
@@ -1317,6 +1327,29 @@
         "invalidResponse": "Der Dienst hat ungültige Daten zurückgegeben",
         "unavailable": "Der Dienst konnte keine Daten liefern"
       }
+    },
+    "configDirectoryOverride": "Eigenes Konfigurationsverzeichnis",
+    "oneClickInstall": "Installation mit einem Klick",
+    "saveFailed": "Speichern fehlgeschlagen, bitte versuchen Sie es erneut",
+    "remoteRestorePreflight": {
+      "title": "Remote-Wiederherstellung prüfen",
+      "description": "Die Sicherung enthält lokale Pfade, Desktop-Laufzeiteinträge oder lokale Proxy-URLs. Eine unveränderte Wiederherstellung kann den Linux-Server unbrauchbar machen.",
+      "modeHint": "Die portable Wiederherstellung übernimmt Anbieter, Modelle, API-URLs und sichere HTTP/SSE-MCP-Einstellungen. Sie lässt das Codex-Desktop-Plugin, node_repl, lokale Pfade und das Desktop-Design aus. Die exakte Wiederherstellung übernimmt alles unverändert.",
+      "riskToast": "Plattformrisiken erkannt. Wählen Sie die exakte oder die portable Wiederherstellung.",
+      "exactRestore": "Exakt wiederherstellen",
+      "portableRestore": "Portabel wiederherstellen",
+      "noRisks": "Keine plattformübergreifenden Risiken gefunden.",
+      "moreRisks": "Weitere Risiken ausgeblendet ({{count}})",
+      "riskKinds": {
+        "macos-path": "macOS-Pfad",
+        "windows-path": "Windows-Pfad",
+        "unix-path": "Linux-/Unix-Pfad",
+        "codex-desktop-runtime": "Codex-Desktop-Laufzeit",
+        "local-proxy-url": "Lokale Proxy-URL",
+        "desktop-only-config": "Nur für den Desktop",
+        "malformed-toml": "Ungültiges TOML",
+        "unsupported-sql-shape": "Nicht unterstützte SQL-Struktur"
+      }
     }
   },
   "apps": {
@@ -1899,7 +1932,9 @@
       "expandContent": "Vollständigen Inhalt anzeigen",
       "collapseContent": "Einklappen"
     },
-    "copilotDeleteHint": "Löschen Sie diese Sitzung in GitHub Copilot CLI, damit dessen Sitzungsspeicher konsistent bleibt"
+    "copilotDeleteHint": "Löschen Sie diese Sitzung in GitHub Copilot CLI, damit dessen Sitzungsspeicher konsistent bleibt",
+    "remoteReaderUnsupportedTitle": "Remote-Protokolle noch nicht lesbar",
+    "remoteReaderUnsupportedBody": "Der Helper unterstützt noch kein abschnittsweises Lesen. Sie können Sitzungen auflisten, löschen und den Befehl zum Fortsetzen kopieren. Sobald der Helper begrenzte Abschnitte lesen kann, lassen sich Protokolle öffnen."
   },
   "console": {
     "openLinkFailed": "Link konnte nicht geöffnet werden:",
@@ -1978,10 +2013,6 @@
       "teamorouter": "TeamoRouter bietet Claude Code einen Schlüssel für Opus 5.5, Sonnet 5.5 und Fable 5.1, mit Opus 5.5 für etwa 28 % des offiziellen Preises, nutzungsbasiert abgerechnet, über das native Anthropic-Protokoll. CC-Switch-Nutzer, die sich über diesen Link registrieren, erhalten 10 % zusätzliches Guthaben auf eine erste Aufladung von 10 $, 20 $ oder 50 $!",
       "ppio": "PPIO ist ein führender unabhängiger Agentic-Cloud-Anbieter in China und stellt alle führenden Open-Source-Modelle über einen einzigen API-Schlüssel bereit. Registrieren Sie sich über diesen Link und schließen Sie die Identitätsprüfung ab, um einen Gutschein über ¥10 zu erhalten.",
       "xycai": "XycAi ist eine Token-Fabrik auf Unternehmensniveau: Zugang zu über 200 globalen Modellen mit einem Klick, automatische SLA-Entschädigung und 100 % Erstattung bei fehlerhaften Cache-Abrechnungen!",
-      "9527code": "9527 CODE ist eine umfassende KI-Relay-Plattform auf Unternehmensniveau und liefert schnelles, stabiles Relay für Claude Code, Codex und weitere gängige Modelle. Ein Jahr Dauerbetrieb, 99,9 % Dienststabilität und menschlicher technischer Support rund um die Uhr. Neue Nutzer können beim Support Testguthaben anfragen, mit unbegrenztem Empfehlungs-Cashback!",
-      "soleapi": "SoleAPI ist ein KI-Modell-Gateway für Entwickler und Unternehmen: Mit einem API-Schlüssel erreichen Sie über 30 führende Modelle wie Claude, GPT und Gemini, nativ kompatibel mit den OpenAI- und Anthropic-Protokollen, mit intelligentem Echtzeit-Routing, Failover in Millisekunden, 99,99 % Verfügbarkeit und 24/7-Support. Registrieren Sie sich über den Empfehlungslink und erhalten Sie kostenloses Testguthaben sowie dauerhaftes Cashback, wenn eingeladene Freunde aufladen!",
-      "fluxa": "FluxA und Baidu AI Cloud haben gemeinsam AgenticPlan gestartet, mit dem KI-Agents Modelle, APIs und Tools eigenständig kaufen, verwalten und nutzen können. Enthalten ist der Baidu Qianfan TokenPlan mit bis zu 40 % Rabatt auf Flaggschiff-Modelle wie DeepSeek V4, GLM 5.2 und Kimi sowie Bonus-API-Guthaben für FluxA AgentMarket, das über 13.000 kostenpflichtige APIs für Suche, Web-Scraping, soziale Medien, Finanzen, Krypto, Bild- und Videogenerierung freischaltet.",
-      "88api": "88API ist eine All-in-one-Multimodell-API-Plattform eines Hongkonger Unternehmens mit einheitlichem Zugang zu Text-, Bild-, Sprach- und Videomodellen. Sie akzeptiert gängige internationale Zahlungsmethoden, kann Rechnungen ausstellen und bietet stabilen Service auf Unternehmensniveau. Registrieren Sie sich über den exklusiven Link und erhalten Sie Bonusguthaben!",
       "modelflare": "Modelflare ist ein stabiles, günstigeres KI-Modell-Gateway: Mit einem Schlüssel erreichen Sie GPT, Claude, Gemini, Grok und weitere führende Modelle. Exklusiv für CC-Switch-Nutzer: Mit dem Code „CCSWITCH“ bei der ersten Aufladung 10 % Rabatt!",
       "alltokens": "AllTokens setzt auf Stabilität und Ehrlichkeit und will jeden KI-Aufruf stabil, echt und vertrauenswürdig machen: zuverlässiger Service, transparente Abrechnung und eine Plattform für GPT, Claude, Gemini, Grok, DeepSeek, GLM, Kimi und weitere führende Modelle, mit nutzungsbasierter Abrechnung und Ausgabenlimits. Bei der Registrierung gibt es 1 $ Testguthaben gratis!",
       "alltokens_si": "AllTokens SI setzt auf Stabilität und Ehrlichkeit: eine Token-Relay- und Team-Kollaborationsplattform für Unternehmen. Mitglieder, Schlüssel, Nutzung und Guthaben liegen in einer einzigen Firmenkonsole, und klare Berechtigungen und Ausgabenlimits halten die Teamnutzung nachvollziehbar und unter Kontrolle.",
@@ -2145,7 +2176,9 @@
     "reasoningEffortOff": "Nicht senden",
     "reasoningEffortPassthrough": "Unverändert senden",
     "directModeFormatInUse": "Diese Karte wird im Direktmodus verwendet: Wenn Sie sie mit diesem Format speichern, schlagen Anfragen fehl. Wechseln Sie zuerst zu Routing oder Aggregation.",
-    "directModeFormatSwitch": "Dieses Format funktioniert im Direktmodus nicht; wechseln Sie zu Routing oder Aggregation, um diese Karte zu verwenden."
+    "directModeFormatSwitch": "Dieses Format funktioniert im Direktmodus nicht; wechseln Sie zu Routing oder Aggregation, um diese Karte zu verwenden.",
+    "fetchModelsHelperUpgradeRequired": "Aktualisieren Sie den Remote-Helper, um mit dieser Konfiguration Modelle abzurufen.",
+    "remoteTomlUnavailable": "Die TOML-Datei auf dem Server konnte nicht sicher gelesen werden. Korrigieren Sie sie dort oder ersetzen Sie den Inhalt vor dem Speichern im Texteditor."
   },
   "copilot": {
     "automaticFormat": "Wird automatisch vom Routing gewählt",
@@ -2644,8 +2677,16 @@
       "title": "Sitzungsprotokolle automatisch scannen",
       "description": "Scannt regelmäßig die lokalen Sitzungsprotokolle jedes Clients, um die Nutzung zu erfassen; ist die Option aus, werden Protokolle nur bei manueller Synchronisierung gescannt",
       "syncNow": "Jetzt synchronisieren",
-      "syncCompleted": "Synchronisierung abgeschlossen: {{imported}} importiert, {{files}} Dateien gescannt, {{errors}} Fehler",
-      "syncFailed": "Synchronisierung der Sitzungsnutzung fehlgeschlagen: {{error}}"
+      "syncCompleted": "Synchronisierung abgeschlossen: {{imported}} importiert, {{files}} Dateien gescannt, {{errors}} Fehler, {{deferred}} zurückgestellt",
+      "syncFailed": "Synchronisierung der Sitzungsnutzung fehlgeschlagen: {{error}}",
+      "resync": "Synchronisieren",
+      "manualTitle": "Sitzungsprotokolle synchronisieren",
+      "manualDescription": "Die Sitzungsprotokolle auf dem ausgewählten Server werden nur auf Anforderung gescannt und synchronisiert.",
+      "trigger": "Sitzungsprotokolle synchronisieren",
+      "import": "Sitzungen importieren",
+      "imported": "{{count}} Einträge aus Sitzungsprotokollen importiert",
+      "upToDate": "Sitzungsprotokolle sind aktuell",
+      "failed": "Sitzungssynchronisierung fehlgeschlagen"
     },
     "rebuildCodex": {
       "title": "Codex-Nutzungswartung",
@@ -2989,6 +3030,14 @@
       "title": "Nutzungseinstellungen",
       "pricingSummary": "Preise pro Million Token je Modell festlegen oder von models.dev synchronisieren",
       "managePricing": "Preise verwalten …"
+    },
+    "dataSource": {
+      "proxy": "Routing",
+      "session_log": "Sitzungsprotokoll",
+      "codex_db": "Codex-Datenbank",
+      "codex_session": "Codex-Sitzung",
+      "gemini_session": "Gemini-Sitzung",
+      "opencode_session": "OpenCode-Sitzung"
     }
   },
   "usageScript": {
@@ -3136,7 +3185,8 @@
         "openclaw": "OpenClaw",
         "hermes": "Hermes",
         "mcode": "MiniMax Code"
-      }
+      },
+      "noImportFound": "Alle MCP-Server werden bereits von CC Switch Remote verwaltet. Es gibt nichts zu importieren."
     },
     "userLevelPath": "Pfad der MCP-Konfiguration auf Benutzerebene",
     "serverList": "Server",
@@ -3612,7 +3662,8 @@
       "remaining": "Noch {{remaining}} von {{limit}} Zeichen",
       "overLimitBy": "{{over}} Zeichen über dem Limit – Hermes kürzt beim nächsten Laden",
       "toggledOn": "{{name}} aktiviert. Wirksam, wenn Hermes neu startet oder eine neue Sitzung beginnt.",
-      "toggledOff": "{{name}} deaktiviert. Wirksam, wenn Hermes neu startet oder eine neue Sitzung beginnt."
+      "toggledOff": "{{name}} deaktiviert. Wirksam, wenn Hermes neu startet oder eine neue Sitzung beginnt.",
+      "helperRequired": "Zum Bearbeiten mit einem Remote-Helper verbinden, der den Hermes-Speicher unterstützt."
     }
   },
   "env": {
@@ -4012,7 +4063,8 @@
     "preview": "Vorschau",
     "clickToChange": "Klicken, um das Symbol zu ändern",
     "clickToSelect": "Klicken, um ein Symbol auszuwählen",
-    "change": "Symbol ändern"
+    "change": "Symbol ändern",
+    "color": "Symbolfarbe"
   },
   "migration": {
     "success": "Konfiguration erfolgreich migriert",
@@ -4859,7 +4911,8 @@
     "exitAllTitle": "Alle Apps zurück auf Direkt stellen?",
     "exitAllMessage": "Für Apps im Modus Routing oder Aggregation wird ihre Direkt-Konfiguration zurückgeschrieben, danach wird der Routing-Dienst gestoppt. Routing-Ziele, Warteschlangen und Aggregationslisten bleiben erhalten.",
     "exitAllConfirm": "Alle zurück auf Direkt stellen",
-    "failoverHelp": "Passen Sie hier Timeouts, Wiederholungen und Circuit Breaker jeder App an. Warteschlangen werden auf dem Tab „Routing“ der jeweiligen App verwaltet."
+    "failoverHelp": "Passen Sie hier Timeouts, Wiederholungen und Circuit Breaker jeder App an. Warteschlangen werden auf dem Tab „Routing“ der jeweiligen App verwaltet.",
+    "remoteAppsHint": "Das Routing einzelner Apps schalten Sie im Modusbereich der App-Seite um. Hier verwalten Sie den Remote-Routingdienst."
   },
   "quota": {
     "tierShort": "{{label}} {{value}} %",
@@ -5128,7 +5181,8 @@
       "homepage": "Startseite",
       "docs": "Doku"
     },
-    "resync": "Konfiguration jeder App anhand dieser Schalter neu schreiben"
+    "resync": "Konfiguration jeder App anhand dieser Schalter neu schreiben",
+    "remoteResyncUnsupported": "Dieses Ziel kann die MCP-Konfiguration nicht pro App neu schreiben. Synchronisieren Sie sie manuell auf dem Host."
   },
   "skillsPage": {
     "noun": "Skills",
@@ -5873,6 +5927,290 @@
       "collectFirst": "Qoder ist als {{name}} angemeldet, das noch nicht gespeichert ist. Ein Wechsel würde diese Anmeldung überschreiben – speichere sie zuerst im Autorisierungscenter.",
       "removeHint": "Qoder kann jeweils nur bei einem Konto angemeldet sein. Füge eine andere offizielle Karte hinzu, um zu wechseln",
       "statusLoading": "Konten werden geladen…"
+    }
+  },
+  "remote": {
+    "health": {
+      "helperBuild": "Build {{build}}",
+      "helperLatestBuild": "Neuester Build {{build}}",
+      "metadataReady": "SSH bestätigt · Helper-Metadaten lesbar",
+      "sshReadyHelperMissing": "SSH bestätigt · Helper fehlt",
+      "metadataOnly": "Der Test prüft nur SSH und die Metadaten des Helpers. Verwaltungssitzungen werden bei Bedarf geöffnet.",
+      "connect": "Verbindung testen",
+      "failed": "Fehlgeschlagen",
+      "notChecked": "Nicht geprüft",
+      "installing": "Wird installiert",
+      "stageMissing": "Nicht installiert",
+      "stageUnknown": "Unbekannt",
+      "failedConnection": "Verbindung fehlgeschlagen",
+      "title": "Statusprüfung",
+      "ok": "Erreichbar",
+      "install": "Helper installieren",
+      "installSuccess": "Remote-Helper installiert",
+      "installFailed": "Installation des Helpers fehlgeschlagen ({{error}})",
+      "check": "Prüfen",
+      "helperVersion": "Helper-Version",
+      "helperLatestVersion": "Aktuellste Helper-Version",
+      "updateHelper": "Helper aktualisieren",
+      "helperUpdateAvailable": "Neue Helper-Version verfügbar",
+      "helperUpdateDescription": "Aktualisieren Sie den Helper vor der Remote-Verwaltung auf die verfügbare neue Version.",
+      "helperUpdateCheckFailed": "Die Desktop-App konnte nicht nach Updates suchen ({{error}}). Version und Funktionen auf dem Server bleiben unverändert.",
+      "connecting": "Verbindung wird hergestellt",
+      "stageSsh": "SSH-Verbindung",
+      "stageHelper": "Remote-Helper",
+      "stageOk": "Erreichbar",
+      "stageFailed": "Nicht erreichbar",
+      "stageError": "Nicht ausführbar",
+      "reinstallHelper": "Helper neu installieren",
+      "installHelper": "Helper installieren",
+      "helperNeedsInstallBadge": "Helper nicht installiert",
+      "helperErrorBadge": "Helper-Fehler",
+      "sshNotReachableHint": "Der Helper kann erst geprüft werden, wenn SSH erreichbar ist.",
+      "failureSshAuth": "SSH-Anmeldung fehlgeschlagen. Prüfen Sie Konto, Passwort oder Schlüssel.",
+      "failureSshTransport": "Keine SSH-Verbindung. Prüfen Sie Adresse, Port, Netzwerk und Firewall.",
+      "failureHelperMissing": "SSH ist erreichbar. Der Helper fehlt oder sein Pfad ist falsch.",
+      "failureHelperError": "SSH ist erreichbar und die Helper-Datei vorhanden, aber sie lässt sich nicht ausführen.",
+      "platform": "Plattform",
+      "capabilities": "Unterstützte Remote-Funktionen",
+      "missingCapabilities": "Fehlende Funktionen",
+      "noCapabilities": "Keine Informationen zu unterstützten Funktionen erhalten",
+      "supportedCapabilities": "{{count}} unterstützt"
+    },
+    "settings": {
+      "advanced": {
+        "directory": {
+          "loadAppConfigFailed": "Das Konfigurationsverzeichnis von CC Switch Remote auf dem Server konnte nicht gelesen werden.",
+          "saveAppConfigFailed": "Das Konfigurationsverzeichnis von CC Switch Remote auf dem Server konnte nicht gespeichert werden.",
+          "description": "Diese Pfade werden auf dem ausgewählten Server gespeichert. Lokale Verzeichnisse werden weder gelesen noch geändert.",
+          "appConfigUnsupported": "Der Datenordner von CC Switch Remote lässt sich bei der Remote-Migration noch nicht ändern. Der Helper verwendet weiterhin seinen aktuellen Datenordner.",
+          "saved": "Konfigurationsverzeichnis auf dem Server gespeichert"
+        },
+        "unsupported": {
+          "title": "Remote-Funktion noch nicht verfügbar",
+          "generic": "Diese erweiterte Einstellung ist für das aktuelle Ziel noch nicht verfügbar.",
+          "directory": "Das Speichern erfordert einen Editor für Serverpfade und eine Pfadprüfung durch den Helper.",
+          "importExport": "Für Import und Export benötigen Sie einen Helper mit der Funktion import-export.",
+          "backup": "Für Remote-Sicherungen fehlen noch Helper-Befehle zum Auflisten, Erstellen, Wiederherstellen, Umbenennen und Löschen von Datenbanksnapshots.",
+          "cloudSync": "Für die Cloud-Synchronisierung benötigen Sie einen Helper mit der Funktion cloud-sync.",
+          "test": "Remote-Modelltests benötigen noch Befehle für die Streaming-Prüfung auf dem ausgewählten Ziel.",
+          "logConfig": "Für die Protokollkonfiguration fehlen noch Helper-Befehle zum Lesen und Speichern."
+        }
+      },
+      "environment": {
+        "toolsMovedHint": "Auf der Seite „Apps“ können Sie Tools für das ausgewählte Ziel installieren und aktualisieren.",
+        "host": "Remote-Host",
+        "helperRequired": "Prüfen Sie zuerst die Verbindung und installieren Sie einen funktionsfähigen Helper.",
+        "helperUnsupported": "Für die Umgebungsprüfung ist ein neuerer Helper mit der Funktion tools erforderlich.",
+        "toolsTitle": "Remote-Umgebung und Updates prüfen",
+        "toolsDescription": "Claude Code, Codex, Gemini, OpenCode, OpenClaw und Hermes auf dem Server prüfen",
+        "loadToolsFailed": "Prüfung der Remote-Umgebung fehlgeschlagen"
+      },
+      "usage": {
+        "unsupported": "Aktualisieren Sie den Remote-Helper auf eine Version mit der Funktion usage, um Nutzungsdaten anzuzeigen."
+      },
+      "routing": {
+        "unsupported": "Aktualisieren Sie den Remote-Helper auf eine Version mit routing-config, um das Routing zu konfigurieren.",
+        "runtimeUnsupported": "Der Remote-Helper kann nur Routing-Einstellungen lesen und speichern. Zum Starten, Stoppen oder Prüfen des Dienstes ist eine Version mit routing-runtime erforderlich.",
+        "globalProxyHint": "Helper und Routing-Dienst auf dem Server verwenden diesen Proxy für ausgehende Verbindungen. Lokale Proxy-Einstellungen bleiben unverändert.",
+        "failoverRemoteHint": "Hier verwalten Sie die Failover-Warteschlange und das automatische Failover auf dem Server. Lokale Routing-Einstellungen bleiben unverändert.",
+        "failoverRequired": "Starten Sie das Remote-Routing und aktivieren Sie es für {{app}}, bevor Sie Failover konfigurieren.",
+        "showRemoteRoutingToggle": "Remote-Routing auf der Startseite umschalten",
+        "showRemoteRoutingToggleDescription": "Zeigt den Schalter für die aktive App auf der Startseite. Beim Einschalten startet der Remote-Routingdienst automatisch.",
+        "showRemoteFailoverToggle": "Remote-Failover auf der Startseite umschalten",
+        "showRemoteFailoverToggleDescription": "Zeigt den Failover-Schalter für die aktive App auf der Startseite. Dafür muss ihr Remote-Routing aktiv sein.",
+        "homepageTitle": "Schalter auf der Startseite",
+        "appModeChecking": "Moduswechsel des Helpers wird über SSH geprüft…",
+        "appModeCheckFailed": "Moduswechsel konnte nicht geprüft werden ({{error}}). Die Unterstützung ist weiterhin unklar. Aktualisieren Sie die Ansicht und versuchen Sie es erneut.",
+        "appModeCheckUnavailable": "Remote-Helper derzeit nicht verfügbar",
+        "appModeUnsupported": "Für den Wechsel zwischen Direkt-, Routing- und Stack-Modus pro App benötigen Sie einen Helper mit der Funktion app-mode."
+      },
+      "tabs": {
+        "general": "Allgemein",
+        "data": "Daten",
+        "remote": "Remote",
+        "environment": "Remote-Umgebung"
+      },
+      "tasks": {
+        "checkHealth": "Remote-Helper wird über SSH geprüft…",
+        "loadTools": "Tool-Versionen und Updates werden vom Server abgerufen…",
+        "installHelper": "Helper wird installiert. SSH-Verbindung, Download und Funktionsprüfung laufen…",
+        "runToolAction": "Auf dem Server wird {{action}} für {{tool}} ausgeführt…",
+        "loadSettings": "Servereinstellungen werden geladen…",
+        "saveSettings": "Servereinstellungen werden gespeichert…"
+      },
+      "general": {
+        "loading": "Servereinstellungen werden geladen…",
+        "unsupported": "Für allgemeine Einstellungen benötigen Sie einen Helper mit der Funktion settings.",
+        "loadFailed": "Servereinstellungen konnten nicht geladen werden",
+        "saveFailed": "Servereinstellungen konnten nicht gespeichert werden",
+        "savedWithPendingMigration": "Einstellungen gespeichert. Die Migration wird im Hintergrund erneut versucht.",
+        "skillsUnsupported": "Dieser Helper unterstützt keine Migration des Skills-Speichers."
+      },
+      "auth": {
+        "unsupported": "Für die Anmeldeverwaltung benötigen Sie einen Helper mit der Funktion auth."
+      },
+      "data": {
+        "description": "Daten von CC Switch Remote auf dem ausgewählten Server importieren oder exportieren"
+      }
+    },
+    "unsupportedFeature": "Diese Funktion ist nur lokal verfügbar.",
+    "apps": {
+      "unsupported": "Aktualisieren Sie den Remote-Helper, um diese App zu verwalten."
+    },
+    "operationErrors": {
+      "uncertain": "Installation unbestätigt. Der Helper könnte bereits ersetzt worden sein. Es erfolgt kein automatischer Neuversuch und die alte Sitzung bleibt offen. Prüfen Sie Sperre, Phase und Version auf dem Server, bevor Sie fortfahren. Löschen Sie die Sperre nicht ungeprüft.",
+      "deadline": "SSH-Zeitlimit erreicht. Abbruch angefordert. Prüfen Sie, ob der lokale Prozess und der Remote-Vorgang beendet sind. Prüfen Sie vor dem Fortfahren Sperre, Phase und Version auf dem Server. Löschen Sie die Sperre nicht ungeprüft.",
+      "auth": "SSH-Anmeldung fehlgeschlagen. Prüfen Sie Konto, Zugangsdaten und askpass.",
+      "hostKey": "SSH-Hostschlüssel nicht bestätigt. Prüfen Sie den Fingerabdruck. Umgehen Sie die Prüfung nicht.",
+      "transport": "Keine SSH-Verbindung. Prüfen Sie Netzwerk, Adresse und Port.",
+      "protocol": "Ungültiges Protokoll in der Serverantwort.",
+      "execution": "SSH bestätigt, aber der Helper konnte nicht ausgeführt werden.",
+      "validation": "Neuer Helper nicht bestätigt. Die bisherige Installation bleibt erhalten.",
+      "permission": "Der Helper ist nicht ausführbar. Prüfen Sie die Berechtigungen.",
+      "capabilities": "Dem Helper fehlen erforderliche Funktionen. Verwenden Sie eine kompatible Version.",
+      "missing": "SSH bestätigt. Der Helper fehlt oder sein Pfad ist falsch.",
+      "download": "Download fehlgeschlagen. Prüfen Sie die ausgehenden Verbindungen und Proxy-Einstellungen auf Server und Desktop.",
+      "platform": "Kein Helper für das Betriebssystem oder die Architektur des Servers verfügbar.",
+      "locked": "Installationssperre vorhanden. Der Vorgang läuft möglicherweise noch. Prüfen Sie die Phase auf dem Server. Entfernen Sie die Sperre nicht automatisch.",
+      "installPermission": "Ziel nicht beschreibbar, ein symbolischer Link oder keine reguläre Datei. Die bisherige Installation bleibt erhalten.",
+      "commit": "Atomarer Austausch fehlgeschlagen. Die bisherige Installation bleibt erhalten.",
+      "upload": "Upload fehlgeschlagen. Die bisherige Installation bleibt erhalten."
+    },
+    "sessionStatus": {
+      "idle": "Keine Verwaltungssitzung",
+      "ready": "Verwaltungssitzung bereit",
+      "busy": "Läuft",
+      "failed": "Fehlgeschlagen",
+      "connecting": "Verbindung wird hergestellt",
+      "reconnecting": "Erneuter Verbindungsaufbau",
+      "closed": "Getrennt"
+    },
+    "localTarget": "Lokal",
+    "fields": {
+      "name": "Name",
+      "authentication": "Authentifizierung",
+      "host": "Host",
+      "username": "Benutzername",
+      "port": "Port",
+      "helperPath": "Pfad zum Helper",
+      "keyPath": "Pfad zum SSH-Schlüssel",
+      "password": "Passwort",
+      "passwordSavedForSession": "Gespeichert. Zum Beibehalten leer lassen."
+    },
+    "errors": {
+      "unknown": "Unbekannter Fehler",
+      "tauriUnavailable": "Die Browservorschau ist nicht mit dem Desktop-Backend verbunden. Testen Sie das Speichern und Remote-Aktionen im Tauri-Fenster."
+    },
+    "capabilities": {
+      "providers": "Anbieter",
+      "openclaw": "OpenClaw",
+      "mcp": "MCP",
+      "prompts": "Prompts",
+      "skills": "Skills",
+      "sessions": "Sitzungen",
+      "cloudSync": "Cloud-Synchronisierung",
+      "settingsAppConfigDir": "Konfigurationsverzeichnis von CC Switch Remote",
+      "hermesMemory": "Hermes-Speicher",
+      "tools": "Umgebung und Updates prüfen",
+      "importExport": "Import / Export",
+      "auth": "Anmeldeverwaltung",
+      "usageModelPricingSync": "Modellpreise synchronisieren",
+      "settings": "Allgemeine Einstellungen",
+      "plugin": "Claude-Plugin"
+    },
+    "title": "Remote-Server",
+    "subtitle": "Nur Verbindungsprofile werden lokal gespeichert. Auf den gewohnten Seiten verwalten Sie das ausgewählte Ziel.",
+    "targetSelector": "Verwaltungsziel",
+    "remoteTarget": "Remote",
+    "localOnly": "Diese Aktion ist nur lokal verfügbar.",
+    "manageServers": "Remote-Server",
+    "noServers": "Keine Remote-Server",
+    "addServer": "Server hinzufügen",
+    "connectionProfiles": "Verbindungsprofile",
+    "connections": "Verbindungen",
+    "details": "Verbindungsdetails",
+    "address": "Adresse",
+    "defaultName": "Remote-Server",
+    "saved": "Remote-Server gespeichert",
+    "saving": "Wird gespeichert",
+    "saveFailed": "Remote-Server konnte nicht gespeichert werden",
+    "deleted": "Remote-Server gelöscht",
+    "dialog": {
+      "title": "Remote-Server",
+      "description": "Verbindungsdaten speichern. SSH-Passwörter werden für künftige Verbindungen in der lokalen Datenbank gespeichert."
+    },
+    "sessionPassword": {
+      "title": "Serverpasswort eingeben",
+      "description": "{{name}} verwendet Passwortanmeldung. Das Passwort wird für künftige Verbindungen in der lokalen Datenbank gespeichert."
+    },
+    "auth": {
+      "sshAgent": "SSH-Agent",
+      "keyFile": "Schlüsseldatei",
+      "password": "Passwort"
+    },
+    "routing": {
+      "appRouting": "App-Routing",
+      "appEnabled": "Remote-Routing für {{app}} aktiviert",
+      "appDisabled": "Remote-Routing für {{app}} deaktiviert",
+      "appToggleFailed": "Umschalten des Remote-Routings fehlgeschlagen ({{detail}})",
+      "app": {
+        "tooltip": {
+          "runtimeRequired": "Starten Sie den Remote-Routingdienst, bevor Sie das Routing für {{app}} aktivieren",
+          "inactiveWithStart": "Remote-Routing für {{app}} aktivieren und den Dienst automatisch starten",
+          "broken": "Remote-Routing für {{app}} ist aktiv, aber der Dienst läuft nicht",
+          "active": "Anfragen von {{app}} werden über den Server weitergeleitet",
+          "inactive": "Remote-Routing für {{app}} aktivieren"
+        }
+      },
+      "failover": {
+        "tooltip": {
+          "routingRequired": "Starten Sie vor dem Failover das Remote-Routing und aktivieren Sie es für {{app}}"
+        }
+      },
+      "tooltip": {
+        "active": "Remote-Routing läuft auf {{address}}:{{port}}",
+        "inactive": "Routing-Proxy auf dem Server starten"
+      },
+      "runtime": {
+        "title": "Remote-Routingdienst"
+      }
+    },
+    "unsupportedUsageRead": "Der Remote-Helper unterstützt diese Nutzungsabfrage noch nicht."
+  },
+  "releaseIdentity": {
+    "versionDetails": "Installierte Version und Basisversion",
+    "installationVersion": "Installierte Version {{version}}",
+    "upstreamBaseline": "Upstream-Basisversion {{version}}",
+    "releaseTag": "Öffentliches Tag {{tag}}",
+    "unknownPublicVersion": "Öffentliche Version unbekannt",
+    "unreleased": "Unveröffentlicht",
+    "upstreamSummary": "Upstream v{{version}}"
+  },
+  "circuitBreaker": {
+    "failureThreshold": "Fehlerschwelle",
+    "successThreshold": "Erfolgsschwelle",
+    "timeoutSeconds": "Timeout (Sekunden)",
+    "errorRateThreshold": "Fehlerraten-Schwelle (%)",
+    "minRequests": "Mindestanzahl an Anfragen",
+    "validationFailed": "Die folgenden Felder liegen außerhalb des gültigen Bereichs: {{fields}}",
+    "saveFailed": "Speichern fehlgeschlagen",
+    "loading": "Wird geladen …",
+    "title": "Circuit-Breaker-Einstellungen",
+    "successThresholdHint": "Circuit Breaker nach so vielen Erfolgen im halb offenen Zustand schließen",
+    "errorRateThresholdHint": "Circuit Breaker öffnen, wenn die Fehlerrate diesen Wert übersteigt",
+    "minRequestsHint": "Mindestanzahl an Anfragen, bevor die Fehlerrate berechnet wird",
+    "saveConfig": "Konfiguration speichern",
+    "configSaved": "Circuit-Breaker-Einstellungen gespeichert",
+    "description": "Fehlererkennung und Wiederherstellung konfigurieren",
+    "failureThresholdHint": "Anzahl aufeinanderfolgender Fehler bis zum Öffnen",
+    "timeoutSecondsHint": "Wartezeit bis zum ersten Wiederherstellungsversuch",
+    "instructionsTitle": "Hinweise zur Konfiguration",
+    "instructions": {
+      "failureThreshold": "Nach dieser Anzahl aufeinanderfolgender Fehler öffnet sich der Circuit Breaker.",
+      "timeout": "Nach dem Öffnen wartet der Circuit Breaker diese Zeit vor dem Wechsel in den halb offenen Zustand.",
+      "successThreshold": "Nach dieser Anzahl erfolgreicher Versuche im halb offenen Zustand schließt sich der Circuit Breaker.",
+      "errorRate": "Übersteigt die Fehlerrate diesen Wert, öffnet sich der Circuit Breaker.",
+      "minRequests": "Erst ab dieser Anzahl an Anfragen wird die Fehlerrate berechnet."
     }
   }
 }

@@ -35,11 +35,7 @@ vi.mock("@/lib/api/copilot", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api/copilot")>();
   return {
     ...actual,
-    copilotGetModels: vi.fn(async () => ({
-      models: copilotModelsState.models,
-      autoRoutingSupported: copilotModelsState.autoRoutingSupported,
-    })),
-    copilotGetModelsForAccount: vi.fn(async () => ({
+    copilotGetModelsForTarget: vi.fn(async () => ({
       models: copilotModelsState.models,
       autoRoutingSupported: copilotModelsState.autoRoutingSupported,
     })),

@@ -327,14 +327,16 @@ describe("UsageDashboard", () => {
     await waitFor(() =>
       expect(useProviderStatsMock).toHaveBeenLastCalledWith(
         expect.anything(),
-        { appType: "pi" },
-        expect.anything(),
+        { appType: "pi", providerName: undefined, model: undefined },
+        { refetchInterval: false },
+        { type: "local" },
       ),
     );
     expect(useModelStatsMock).toHaveBeenLastCalledWith(
       expect.anything(),
-      { appType: "pi", providerName: undefined },
-      expect.anything(),
+      { appType: "pi", providerName: undefined, model: undefined },
+      { refetchInterval: false },
+      { type: "local" },
     );
     expect(usageHeroMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ appType: "pi" }),
@@ -356,8 +358,9 @@ describe("UsageDashboard", () => {
     await waitFor(() =>
       expect(useProviderStatsMock).toHaveBeenLastCalledWith(
         expect.anything(),
-        { appType: "omp" },
-        expect.anything(),
+        { appType: "omp", providerName: undefined, model: undefined },
+        { refetchInterval: false },
+        { type: "local" },
       ),
     );
     expect(usageHeroMock).toHaveBeenLastCalledWith(

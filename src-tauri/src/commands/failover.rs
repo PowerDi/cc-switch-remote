@@ -2,11 +2,8 @@
 //!
 //! 管理代理模式下的故障转移队列（基于 providers 表的 in_failover_queue 字段）
 
-use crate::app_config::AppType;
 use crate::database::FailoverQueueItem;
-use crate::provider::Provider;
 use crate::store::AppState;
-use std::str::FromStr;
 use tauri::Emitter;
 
 use crate::services::failover::{require_failover_app, require_failover_provider};

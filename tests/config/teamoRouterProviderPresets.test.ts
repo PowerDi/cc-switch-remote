@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { providerPresets as claudeProviderPresets } from "@/config/claudeProviderPresets";
 import { claudeDesktopProviderPresets } from "@/config/claudeDesktopProviderPresets";
 import { codexProviderPresets } from "@/config/codexProviderPresets";
+import { geminiProviderPresets } from "@/config/geminiProviderPresets";
 import { grokBuildProviderPresets } from "@/config/grokBuildProviderPresets";
 import { hermesProviderPresets } from "@/config/hermesProviderPresets";
 import { opencodeProviderPresets } from "@/config/opencodeProviderPresets";
@@ -22,7 +23,7 @@ const teamoRouter = <T extends { name: string }>(presets: T[]) => {
 };
 
 describe("TeamoRouter preset endpoints", () => {
-  it("uses .cn only for new presets without a provider migration", () => {
+  it("uses only .com for new presets, including endpoint candidates", () => {
     const presets: Preset[] = [
       {
         ...teamoRouter(claudeProviderPresets),
@@ -39,6 +40,12 @@ describe("TeamoRouter preset endpoints", () => {
       {
         ...teamoRouter(codexProviderPresets),
         config: teamoRouter(codexProviderPresets).config,
+      },
+      {
+        ...teamoRouter(geminiProviderPresets),
+        config: JSON.stringify(
+          teamoRouter(geminiProviderPresets).settingsConfig,
+        ),
       },
       {
         ...teamoRouter(grokBuildProviderPresets),
@@ -69,22 +76,20 @@ describe("TeamoRouter preset endpoints", () => {
     ];
 
     for (const preset of presets) {
-      expect(preset.websiteUrl).toBe("https://teamorouter.cn");
-      expect(preset.config).toContain("https://api.teamorouter.cn");
-      expect(preset.config).not.toContain("https://api.teamorouter.com");
+      expect(preset.websiteUrl).toBe("https://teamorouter.com");
+      expect(preset.config).toContain("https://api.teamorouter.com");
+      expect(preset.config).not.toContain("teamorouter.cn");
     }
 
-    for (const preset of presets.filter(
+    const withCandidates = presets.filter(
       (preset) => preset.endpointCandidates !== undefined,
-    )) {
-      expect(preset.endpointCandidates).toContain(
-        "https://api.teamorouter.cn" +
-          (preset.config.includes("/v1") ? "/v1" : ""),
-      );
-      expect(preset.endpointCandidates).toContain(
+    );
+    expect(withCandidates).toHaveLength(5);
+    for (const preset of withCandidates) {
+      expect(preset.endpointCandidates).toEqual([
         "https://api.teamorouter.com" +
           (preset.config.includes("/v1") ? "/v1" : ""),
-      );
+      ]);
     }
   });
 });

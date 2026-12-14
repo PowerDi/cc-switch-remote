@@ -5,6 +5,20 @@
   <!-- OS bundle metadata is numeric; application/updater semver retains -remote.N. -->
   <key>CFBundleShortVersionString</key>
   <string>4.0.52</string>
+  <!-- Keep system menus in sync with the languages in src/i18n/languages.ts. -->
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>zh-Hans</string>
+    <string>zh-Hant</string>
+    <string>en</string>
+    <string>de</string>
+    <string>ja</string>
+    <string>ko</string>
+    <string>ru</string>
+    <string>tr</string>
+  </array>
   <!-- 注册 ccswitch:// 自定义 URL 协议，用于深链接导入 -->
   <key>CFBundleURLTypes</key>
   <array>

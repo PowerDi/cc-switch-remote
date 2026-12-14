@@ -642,6 +642,24 @@ export const handlers = [
     }),
   ),
 
+  http.post(`${TAURI_ENDPOINT}/remote_get_proxy_stack`, () =>
+    success({ active: false, members: [] }),
+  ),
+  ...[
+    "get_provider_stats",
+    "get_model_stats",
+    "get_usage_trends",
+    "get_usage_summary_by_app",
+  ].map((command) =>
+    http.post(`${TAURI_ENDPOINT}/${command}`, () => success([])),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_usage_first_date`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/get_request_logs`, () =>
+    success({ data: [], total: 0, page: 1, pageSize: 20 }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/sync_session_usage`, () =>
+    success({ imported: 0, skipped: 0, errors: [] }),
+  ),
   http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
     success({ active: false, members: [] }),
   ),

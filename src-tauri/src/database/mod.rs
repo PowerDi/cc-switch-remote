@@ -297,7 +297,7 @@ impl Database {
                 .map_err(|error| AppError::Database(error.to_string()))?;
         }
         let read_cache = Arc::new(read_cache::ProxyReadCache {
-            failover_reader: Some(Mutex::new(dao::failover::FailoverReader::open(&db_path)?)),
+            failover_reader: Some(Mutex::new(dao::failover::FailoverReader::open(db_path)?)),
             ..Default::default()
         });
         register_db_change_hook(&conn, read_cache.clone());

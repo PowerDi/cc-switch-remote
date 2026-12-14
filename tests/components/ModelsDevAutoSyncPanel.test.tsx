@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core";
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -93,32 +95,28 @@ describe("ModelsDevAutoSyncPanel", () => {
       changed: 1,
       syncedAt: Date.now(),
     });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({
-          openai: {
-            name: "OpenAI",
-            models: {
-              "gpt-5": {
-                name: "GPT-5",
-                release_date: "2025-08-01",
-                cost: { input: 1, output: 2 },
-              },
+    vi.mocked(invoke).mockResolvedValue(
+      JSON.stringify({
+        openai: {
+          name: "OpenAI",
+          models: {
+            "gpt-5": {
+              name: "GPT-5",
+              release_date: "2025-08-01",
+              cost: { input: 1, output: 2 },
             },
           },
-          deepseek: {
-            name: "DeepSeek",
-            models: {
-              "deepseek-chat": {
-                name: "DeepSeek Chat",
-                release_date: "2025-12-01",
-                cost: { input: 0.3, output: 1.2 },
-              },
+        },
+        deepseek: {
+          name: "DeepSeek",
+          models: {
+            "deepseek-chat": {
+              name: "DeepSeek Chat",
+              release_date: "2025-12-01",
+              cost: { input: 0.3, output: 1.2 },
             },
           },
-        }),
+        },
       }),
     );
   });

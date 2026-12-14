@@ -1347,7 +1347,10 @@
         "malformed-toml": "TOML 格式异常",
         "unsupported-sql-shape": "SQL 结构不支持"
       }
-    }
+    },
+    "configDirectoryOverride": "自定义配置目录",
+    "oneClickInstall": "一键安装",
+    "saveFailed": "保存失败，请重试"
   },
   "apps": {
     "claude": "Claude",
@@ -2010,19 +2013,13 @@
       "teamorouter": "TeamoRouter 让 Claude Code 一个 Key 直接用 Opus 5.5、Sonnet 5.5、Fable 5.1，Opus 5.5 约为官方价 2.8 折，按量计费，原生 Anthropic 协议。CC Switch Remote 用户通过此链接注册，首充 $10 / $20 / $50 额外多送 10% 额度！",
       "ppio": "PPIO 是国内领先的独立 Agentic Cloud 服务商，一个 API Key 调用全部旗舰开源模型。通过此链接注册并完成实名认证，即可获得 ¥10 代金券。",
       "xycai": "XycAi 企业级 Token 工厂：200+ 全球模型一键接入，SLA 自动赔付，异常缓存 100% 退还！",
-      "9527code": "9527 CODE 是企业级满血 AI 中转平台，为 Claude Code、Codex 等主流模型提供高速稳定的中转服务。持续运营一年，服务稳定性达 99.9%，提供 7×24 小时人工技术支持。新人福利联系客服赠送体验额度，拉新返现无上限！",
-      "soleapi": "SoleAPI 是面向开发者与企业的 AI 模型网关，一个 API Key 直达 Claude、GPT、Gemini 等 30+ 主流模型，原生兼容 OpenAI 与 Anthropic 协议，智能选路毫秒级故障切换，可用性 99.99%，7×24 技术支持。通过专属链接注册即送体验额度，邀请好友充值持续返现！",
-      "fluxa": "FluxA 与百度智能云联合推出 AgenticPlan，让 AI Agent 能自主购买、管理和使用模型、API 与工具。内含百度千帆 TokenPlan，低至 6 折，可使用 DeepSeek V4、GLM 5.2、Kimi 等旗舰模型，并获赠 FluxA AgentMarket API 调用额度，解锁搜索、数据抓取、社交媒体、金融、加密、生图、视频等 13000+ 付费 API。",
-      "88api": "88API 是由香港企业运营的一站式多模型 API 平台，通过统一接口接入文本、图片、语音和视频模型，支持国际主流付款方式，可提供发票，提供企业级稳定服务。通过专属链接注册可获取专属赠送额度！",
       "modelflare": "Modelflare 是稳定、低成本的 AI 模型网关，一个 Key 即可调用 GPT、Claude、Gemini、Grok 等主流模型。CC Switch Remote 用户专享福利：首次充值使用优惠码 \"CCSWITCH\" 可享 9 折优惠！",
       "alltokens": "AllTokens 秉持「稳定为基，真实为本」，致力于让每一次 AI 调用都稳定、真实、值得托付：服务可靠、计费透明，一个平台接入 GPT、Claude、Gemini、Grok、DeepSeek、GLM、Kimi 等主流模型，按量计费、支持配额上限。注册即送 1 美元体验金！",
       "alltokens_si": "AllTokens SI 秉持「稳定为基，真实为本」，是专为企业打造的 AI Token 中转与团队协作平台：成员、密钥、用量与余额统一纳入企业控制台，以清晰的权限与额度配置，让团队协作有据可查、安心可控。",
       "openmodel": "OpenModel 为 Codex 和 Claude Code 提供客户端专属折扣，所支持的模型通过 Codex 调用最高优惠 90%、通过 Claude Code 调用最高优惠 60%。CC Switch Remote 用户通过此链接注册并使用优惠码 \"cc-switch\"，即可享受首次充值九折优惠！",
       "grooroute": "GrooRoute Pro 是可靠流畅的 AI API 中转服务平台，接入 OpenAI、Claude、DeepSeek 等主流大模型，支持按量计费与订阅套餐。CC Switch Remote 用户通过此链接注册即可获得免费 5 元体验额度！",
       "buytoken": "BuyToken 提供 Claude Code、Codex、DeepSeek 等各类中转服务，支持企业级并发、可极速开票，专注做稳定长久站。CC Switch Remote 用户通过此链接注册可得 3 元体验额度，首充享 9 折！",
-      "ospreyai": "ACS OspreyAI 是面向开发者和企业的一站式多模型 API 服务平台。一个 API Key 即可调用 Claude、Gemini、GPT、GLM、Kimi、Qwen、DeepSeek、腾讯混元等国内外主流模型。平台兼容 OpenAI、Anthropic 等主流 API 协议，也可用于 Claude Code、Codex、OpenCode、Pi、Hermes 等主流 AI 工具。海外模型较官方价格可节省 20%—40%，国内模型可节省 30%—50%。支持统一充值、统一账单、用量查询和模型灵活切换，适用于 AI 应用开发、内容生产及自动化工作流等场景。通过此链接创建账号，即可获取优惠，快速接入国内外主流大模型。",
-      "dit": "DIT.ai 是面向多供应商低价路由的 AI Token 交易市场：一个 OpenAI 兼容 API 即可调用 GPT、Claude、Gemini、DeepSeek、Grok、Llama 等 50 多个主流模型，160 多条线路实时竞价，价格通常比官方低 30–70%。CC Switch Remote 用户通过此链接注册并使用优惠码 \"ccswitch\"，可领取 5 美元新人券！",
-      "vapi": "V-API 是三年老品牌，为个人、开发者和企业提供稳定、快速、安全的高品质大语言模型 API 服务，支持合同签约、正规开票（普票 / 专票）。CC Switch Remote 用户通过此链接注册，首单立减 2 元并享 9 折优惠！"
+      "ospreyai": "ACS OspreyAI 是面向开发者和企业的一站式多模型 API 服务平台。一个 API Key 即可调用 Claude、Gemini、GPT、GLM、Kimi、Qwen、DeepSeek、腾讯混元等国内外主流模型。平台兼容 OpenAI、Anthropic 等主流 API 协议，也可用于 Claude Code、Codex、OpenCode、Pi、Hermes 等主流 AI 工具。海外模型较官方价格可节省 20%—40%，国内模型可节省 30%—50%。支持统一充值、统一账单、用量查询和模型灵活切换，适用于 AI 应用开发、内容生产及自动化工作流等场景。通过此链接创建账号，即可获取优惠，快速接入国内外主流大模型。"
     },
     "presets": {
       "ucloud": "优云智算",
@@ -3619,7 +3616,7 @@
       "addModel": "添加模型",
       "noModels": "暂无模型配置。切换到此供应商时将不会更新默认模型。",
       "modelId": "模型 ID",
-      "modelIdPlaceholder": "anthropic/claude-opus-4-8",
+      "modelIdPlaceholder": "anthropic/claude-opus-5",
       "modelName": "显示名称",
       "modelNamePlaceholder": "Claude Opus 4.8",
       "contextLength": "上下文长度",
@@ -5184,7 +5181,8 @@
       "homepage": "主页",
       "docs": "文档"
     },
-    "resync": "按这里的开关重写各应用配置"
+    "resync": "按这里的开关重写各应用配置",
+    "remoteResyncUnsupported": "当前目标不支持按应用重写 MCP 配置，请在主机上手动同步。"
   },
   "skillsPage": {
     "noun": "Skill",
@@ -6059,7 +6057,8 @@
         "helperUnsupported": "当前远程 Helper 不支持环境检查更新。请安装包含 tools capability 的新版 Helper。",
         "toolsTitle": "远程环境检查更新",
         "toolsDescription": "检查远程服务器上的 Claude Code、Codex、Gemini、OpenCode、OpenClaw 和 Hermes",
-        "loadToolsFailed": "远程环境检查失败"
+        "loadToolsFailed": "远程环境检查失败",
+        "toolsMovedHint": "请在「应用」页为当前管理目标安装或升级工具。"
       },
       "general": {
         "loading": "正在加载远程设置...",
@@ -6079,7 +6078,9 @@
         "directory": {
           "description": "这里保存的是当前远程主机自己的应用配置目录覆盖，不会读取或修改本机目录。",
           "appConfigUnsupported": "CC Switch Remote 数据目录覆盖暂未开放远程迁移；远程数据仍由远程 Helper 当前数据目录管理。",
-          "saved": "远程配置目录已保存"
+          "saved": "远程配置目录已保存",
+          "loadAppConfigFailed": "读取远程主机上的 CC Switch Remote 配置目录失败",
+          "saveAppConfigFailed": "保存远程主机上的 CC Switch Remote 配置目录失败"
         },
         "unsupported": {
           "title": "远程暂未接入",
@@ -6102,7 +6103,14 @@
         "appModeChecking": "正在通过 SSH 确认远端 Helper 的模式切换能力…",
         "appModeCheckFailed": "无法确认远端模式切换能力：{{error}}。这不表示 Helper 不支持，请刷新重试。",
         "appModeCheckUnavailable": "远端 Helper 当前不可用",
-        "appModeUnsupported": "当前远程 Helper 不支持按应用切换直连 / 路由 / 聚合模式。请更新到包含 app-mode capability 的新版 Helper。"
+        "appModeUnsupported": "当前远程 Helper 不支持按应用切换直连 / 路由 / 聚合模式。请更新到包含 app-mode capability 的新版 Helper。",
+        "unsupported": "配置路由需要更新到支持 routing-config 的远程 Helper。",
+        "runtimeUnsupported": "当前远程 Helper 只能读写路由配置。启动、停止或查看服务状态需要更新至支持 routing-runtime 的版本。",
+        "globalProxyHint": "远程主机上的 Helper 和路由服务通过此出站代理访问外部服务。本机代理设置不受影响。",
+        "failoverRemoteHint": "在此管理远程主机的故障转移队列和自动故障转移参数。本机路由设置不受影响。"
+      },
+      "usage": {
+        "unsupported": "查看使用统计需要更新到支持 usage 的远程 Helper。"
       }
     },
     "errors": {
@@ -6151,7 +6159,9 @@
       "capabilities": "远程功能支持",
       "missingCapabilities": "缺少功能支持",
       "noCapabilities": "未返回功能支持信息",
-      "supportedCapabilities": "已支持 {{count}} 项"
+      "supportedCapabilities": "已支持 {{count}} 项",
+      "helperBuild": "构建 {{build}}",
+      "helperLatestBuild": "最新构建 {{build}}"
     },
     "capabilities": {
       "providers": "供应商",
@@ -6197,6 +6207,10 @@
         "title": "远程路由服务"
       }
     },
-    "unsupportedUsageRead": "远程助手暂不支持此用量查询。"
+    "unsupportedUsageRead": "远程助手暂不支持此用量查询。",
+    "unsupportedFeature": "此功能仅限本地使用。",
+    "apps": {
+      "unsupported": "请更新远程 Helper 以管理此应用。"
+    }
   }
 }

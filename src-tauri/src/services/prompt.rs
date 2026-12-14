@@ -466,7 +466,7 @@ fn upsert_native_prompt(
         .lock()
         .map_err(|error| AppError::Message(error.to_string()))?;
     validate_prompt_content(app, &prompt.content)?;
-    let prompts = state.db.get_prompts(&app)?;
+    let prompts = state.db.get_prompts(app)?;
     let clear_live = !prompt.enabled
         && prompts.get(id).is_some_and(|previous| previous.enabled)
         && !prompts
@@ -474,12 +474,12 @@ fn upsert_native_prompt(
             .any(|(key, prompt)| key != id && prompt.enabled)
         && target_path.exists();
     if !prompt.enabled && !clear_live {
-        return state.db.save_prompt(&app, &prompt);
+        return state.db.save_prompt(app, &prompt);
     }
     crate::mcode_config::write_and_commit(
         target_path,
         || write_text_file(target_path, if clear_live { "" } else { &prompt.content }),
-        || state.db.save_prompt(&app, &prompt),
+        || state.db.save_prompt(app, &prompt),
     )
 }
 
@@ -492,7 +492,7 @@ fn enable_native_prompt(
     let _guard = MCODE_PROMPT_LOCK
         .lock()
         .map_err(|error| AppError::Message(error.to_string()))?;
-    let mut prompts = state.db.get_prompts(&app)?;
+    let mut prompts = state.db.get_prompts(app)?;
     let target = prompts
         .get(id)
         .ok_or_else(|| AppError::InvalidInput(format!("提示词 {id} 不存在")))?;

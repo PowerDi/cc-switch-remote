@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { subscriptionApi } from "@/lib/api/subscription";
 import type { ManagementTarget, RemoteHostProfile } from "@/lib/api";
 import {
+  invalidateManagedAuthQuotaCaches,
   subscriptionKeys,
   useCodexOauthQuotaByAccountId,
   useSubscriptionQuota,
@@ -243,6 +244,40 @@ describe("quota sibling target isolation", () => {
     vi.restoreAllMocks();
   });
 
+  it.each([
+    ["codex_oauth", "codex_oauth"],
+    ["xai_oauth", "xai_oauth"],
+    ["github_copilot", "copilot"],
+  ] as const)(
+    "resets only the selected target's %s quotas",
+    async (provider, service) => {
+      const { queryClient } = createWrapper();
+      const local = [service, "quota", "local", "default"];
+      const other = [service, "quota", "remote:server-b", "default"];
+      const remote = (id: string) => [service, "quota", "remote:server-a", id];
+      const fallback = withConnectionEpoch(remote("default"), 1);
+      const removed = withConnectionEpoch(remote("removed"), 1);
+      const kept = withConnectionEpoch(remote("kept"), 1);
+      for (const key of [local, other, fallback, removed, kept]) {
+        queryClient.setQueryData(key, "cached");
+      }
+      await invalidateManagedAuthQuotaCaches(queryClient, provider, {
+        target: remoteTarget,
+        accountId: "removed",
+      });
+      expect(queryClient.getQueryData(fallback)).toBeUndefined();
+      expect(queryClient.getQueryData(removed)).toBeUndefined();
+      expect(queryClient.getQueryData(kept)).toBe("cached");
+      await invalidateManagedAuthQuotaCaches(queryClient, provider, {
+        target: remoteTarget,
+        allAccounts: true,
+      });
+      expect(queryClient.getQueryData(kept)).toBeUndefined();
+      expect(queryClient.getQueryData(local)).toBe("cached");
+      expect(queryClient.getQueryData(other)).toBe("cached");
+    },
+  );
+
   it("reloads standard subscription quota for a replacement connection under the same profile id", async () => {
     const getQuotaSpy = vi
       .spyOn(subscriptionApi, "getQuota")
@@ -340,11 +375,13 @@ describe("quota sibling target isolation", () => {
       .getQueryCache()
       .getAll()
       .map((query) => query.queryKey);
-    expect(keys).toHaveLength(1);
-    expect(keys[0].slice(0, 4)).toEqual(
-      subscriptionKeys.xaiOauthQuota("xai-account", remoteTarget),
-    );
-    expect(keys[0].slice(4)).toEqual(["connection", expect.any(Number)]);
+    expect(keys).toHaveLength(2);
+    expect(keys).toContainEqual(["settings", "remote:server-a"]);
+    expect(keys).toContainEqual([
+      ...subscriptionKeys.xaiOauthQuota("xai-account", remoteTarget),
+      "connection",
+      expect.any(Number),
+    ]);
     expect(JSON.stringify(keys)).not.toContain("secret");
     expect(JSON.stringify(keys)).not.toContain(remoteProfile.host);
   });
@@ -396,8 +433,18 @@ describe("quota sibling target isolation", () => {
         .getQueryCache()
         .getAll()
         .map((query) => query.queryKey);
-      expect(keys).toHaveLength(2);
-      expect(keys[0]).not.toEqual(keys[1]);
+      expect(keys).toHaveLength(3);
+      expect(keys).toContainEqual(["settings", "remote:server-a"]);
+      const quotaKeys = keys.filter(([service]) => service === "codex_oauth");
+      expect(quotaKeys).toHaveLength(2);
+      for (const key of quotaKeys) {
+        expect(key).toEqual([
+          ...subscriptionKeys.codexOauthQuota("account", target),
+          "connection",
+          expect.any(Number),
+        ]);
+      }
+      expect(quotaKeys[0]).not.toEqual(quotaKeys[1]);
       expect(JSON.stringify(keys)).not.toContain("secret");
     },
   );

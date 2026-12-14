@@ -1,3 +1,12 @@
+import type { ManagementTarget } from "@/lib/api/remote";
+import {
+  getManagementTargetKey,
+  LOCAL_MANAGEMENT_TARGET,
+} from "@/lib/managementTarget";
+import {
+  useTargetConnectionEpoch,
+  withConnectionEpoch,
+} from "@/hooks/useTargetConnectionEpoch";
 import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 
@@ -17,6 +26,7 @@ const defaultPick: PlanPicker = (data) => (data as PlanCarrier).planName;
 export function useQuotaPlansByKey(
   entries: [string, QueryKey][],
   pick: PlanPicker,
+  scope = "local",
 ): Record<string, string> {
   const queryClient = useQueryClient();
   const subscribe = useCallback(
@@ -39,19 +49,25 @@ export function useQuotaPlansByKey(
       }),
     ),
   );
-  const lastRef = useRef<Record<string, string>>({});
+  const lastRef = useRef<{ scope: string; plans: Record<string, string> }>({
+    scope,
+    plans: {},
+  });
 
   return useMemo(() => {
     const seen = JSON.parse(snapshot) as [string, string | null | false][];
     const plans: Record<string, string> = {};
     for (const [name, plan] of seen) {
-      const shown = plan === null ? lastRef.current[name] : plan || "";
+      const shown =
+        plan === null
+          ? lastRef.current.scope === scope && lastRef.current.plans[name]
+          : plan || "";
       if (shown) plans[name] = shown;
     }
-    lastRef.current = plans;
+    lastRef.current = { scope, plans };
     return plans;
     // 名字已经在快照里，entries 换了数组引用不用重算
-  }, [snapshot]);
+  }, [snapshot, scope]);
 }
 
 /**
@@ -62,15 +78,20 @@ export function useAccountQuotaPlans(
   service: string,
   accountIds: string[],
   pick: PlanPicker = defaultPick,
+  target: ManagementTarget = LOCAL_MANAGEMENT_TARGET,
 ): Record<string, string> {
+  const targetKey = getManagementTargetKey(target);
+  const epoch = useTargetConnectionEpoch(target);
   return useQuotaPlansByKey(
-    accountIds.map((id) => [
-      id,
-      ["codex_oauth", "xai_oauth", "copilot"].includes(service)
-        ? [service, "quota", "local", id]
-        : [service, "quota", id],
-    ]),
+    accountIds.map((id) => {
+      const key = [service, "quota", targetKey, id];
+      if (service === "copilot") return [id, key];
+      if (service === "codex_oauth" || service === "xai_oauth")
+        return [id, withConnectionEpoch(key, epoch)];
+      return [id, [service, "quota", id]];
+    }),
     pick,
+    JSON.stringify([service, targetKey, epoch]),
   );
 }
 

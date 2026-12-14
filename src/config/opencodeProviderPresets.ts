@@ -1512,7 +1512,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "88API",
     websiteUrl: "https://88api.net",
-    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
+    apiKeyUrl: "https://88api.net/sign-up",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "88API",
@@ -1561,8 +1561,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527.codes",
+    apiKeyUrl: "https://9527.codes/register",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "9527CODE",

@@ -17,6 +17,7 @@ import { I18nextProvider, initReactI18next } from "react-i18next";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   invalidateManagedAuthQuotaCaches,
+  subscriptionKeys,
   useClaudeAccountQuota,
   useCodebuddyAccountQuota,
   useCodexOauthQuota,
@@ -595,7 +596,7 @@ describe("manual-only official quota (#8990)", () => {
     const { result } = renderHook(
       () => ({
         quota: useCodexOauthQuota(undefined),
-        plan: useQuotaPlan(["codex_oauth", "quota", "default"]),
+        plan: useQuotaPlan(subscriptionKeys.codexOauthQuota(null)),
       }),
       { wrapper: wrapperFor(client) },
     );
@@ -614,7 +615,7 @@ describe("manual-only official quota (#8990)", () => {
       await invalidateManagedAuthQuotaCaches(client, "codex_oauth");
     });
 
-    expect(result.current.quota.data).toBeUndefined();
+    await waitFor(() => expect(result.current.quota.data).toBeUndefined());
     expect(result.current.quota.manualIdle).toBe(true);
     expect(result.current.plan).toBeNull();
     expect(mocks.getCodexOauthQuota).toHaveBeenCalledTimes(1);
@@ -623,6 +624,7 @@ describe("manual-only official quota (#8990)", () => {
       await result.current.quota.refetch();
     });
     await waitFor(() => expect(result.current.quota.data?.success).toBe(false));
+    expect(mocks.getCodexOauthQuota).toHaveBeenCalledTimes(2);
     expect(result.current.quota.data?.error).toBe("API error (HTTP 500)");
     expect(result.current.plan).toBeNull();
   });

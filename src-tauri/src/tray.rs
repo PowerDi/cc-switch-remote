@@ -24,7 +24,6 @@ use tauri::{Emitter, Manager};
 use crate::app_config::AppType;
 use crate::error::AppError;
 use crate::provider::{PaceWindow, Provider};
-use crate::provider_kind::ProviderKind;
 pub(crate) use crate::services::app_display::{
     detect_system_tray_language, is_official_account, provider_needs_routing, tray_language,
 };
@@ -161,16 +160,6 @@ pub struct TrayTexts {
     /// 按档的额度写已用百分比（设置里「额度显示」选了已用）；不是文案，跟着文案一起传下去
     pub quota_used: bool,
 }
-
-/// 将系统区域标识映射为托盘支持的语言码。
-///
-/// 镜像前端 `i18n/getInitialLanguage` 的判定顺序，确保首次安装
-/// （`settings.language` 尚未写入）时托盘语言与界面语言一致：
-/// 繁中系统（zh-TW/HK/MO/Hant）→ `zh-TW`，其余 zh → `zh`，
-/// 日文 → `ja`，韩文 → `ko`，土耳其文 → `tr`，俄文 → `ru`，德文 → `de`，英文 → `en`，其他语言回退到 `en`，
-/// 区域为空时回退到 `zh`（与前端默认一致）。
-
-/// 读取系统区域并映射为托盘语言码；取不到区域时回退到 `zh`。
 
 impl TrayTexts {
     pub fn from_language(language: &str) -> Self {
@@ -749,8 +738,6 @@ impl TrayTexts {
         }
     }
 }
-
-/// 托盘用的语言：设置里的语言，没设过时按系统区域（托盘面板的文案也跟它走）。
 
 /// 按占位符填模板。
 fn fill(template: &str, values: &[(&str, &str)]) -> String {
@@ -1510,8 +1497,6 @@ fn cached_usage_view(
 
 // ─── 「需要路由」判定（镜像前端 `providerNeedsRouting`）──────────────────────────────
 
-/// 官方账号卡（同前端 `isOfficialAccount`）：Codex 早期绑定托管账号的官方卡没有 category，按身份认。
-
 /// 官方订阅不经过路由（Codex 官方卡除外）：路由 / 聚合下不能选。
 fn blocked_from_routing(app: &AppType, provider: &Provider) -> bool {
     if *app == AppType::Agy {
@@ -1520,11 +1505,6 @@ fn blocked_from_routing(app: &AppType, provider: &Provider) -> bool {
     is_official_account(app, provider)
         && !crate::services::provider::official_provider_supports_proxy_takeover(app, provider)
 }
-
-/// Codex / Grok Build 配置里当前供应商的 `wire_api`；TOML 读不懂时退回唯一的一条赋值。
-
-/// 这家在这个应用下必须经过路由服务才能用（直连写进去也用不了）。和前端
-/// `providerNeedsRouting`（`src/utils/providerCapabilities.ts`）是同一条规则，改一边要改另一边。
 
 // ─── 快照 ────────────────────────────────────────────────────────────────────
 

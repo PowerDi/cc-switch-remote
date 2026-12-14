@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
 import UsageScriptModal from "@/components/UsageScriptModal";
 import type { Provider, UsageScript } from "@/types";
+import { remoteApi, type ManagementTarget } from "@/lib/api/remote";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 vi.mock("@/components/common/FullScreenPanel", () => ({
@@ -266,19 +267,85 @@ describe("UsageScriptModal Grok official card bound to an xAI account", () => {
     );
   });
 
+  const quota = {
+    tool: "grokbuild",
+    credentialStatus: "valid" as const,
+    credentialMessage: null,
+    success: true,
+    tiers: [{ name: "weekly", utilization: 42, resetsAt: null }],
+    extraUsage: null,
+    error: null,
+    queriedAt: 1,
+  };
+
+  it("keeps a remote xAI test result in the bound account's connection cache", async () => {
+    const target: ManagementTarget = {
+      type: "remote",
+      profile: {
+        id: "server-a",
+        name: "Server A",
+        host: "192.0.2.1",
+        port: 22,
+        username: "user",
+        authMethod: { type: "sshAgent" },
+        helperPath: "helper",
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      secret: { password: "fixture" },
+    };
+    const client = createTestQueryClient();
+    const getQuota = vi
+      .spyOn(remoteApi, "getXaiOauthQuota")
+      .mockResolvedValue(quota);
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <UsageScriptModal
+            provider={grokProvider}
+            appId="grokbuild"
+            target={target}
+            isOpen
+            onClose={vi.fn()}
+            onSave={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "usageScript.testScript" }),
+      );
+      expect(getQuota).toHaveBeenCalledWith(
+        target.profile,
+        "xai-acct-1",
+        target.secret,
+      );
+      expect(
+        client.getQueryState(["settings", "remote:server-a"]),
+      ).toBeDefined();
+      expect(client.getQueryState(["settings"])).toBeUndefined();
+      expect(
+        client.getQueriesData({ queryKey: ["xai_oauth", "quota"] }),
+      ).toEqual([
+        [
+          [
+            "xai_oauth",
+            "quota",
+            "remote:server-a",
+            "xai-acct-1",
+            "connection",
+            expect.any(Number),
+          ],
+          quota,
+        ],
+      ]);
+    } finally {
+      getQuota.mockRestore();
+    }
+  });
+
   // 测试要查绑定的 xAI 账号，不能去读 ~/.grok/auth.json 当前登录的号
   it("tests the bound xAI account's quota and caches it under that account", async () => {
     const { subscriptionApi } = await import("@/lib/api/subscription");
-    const quota = {
-      tool: "grokbuild",
-      credentialStatus: "valid",
-      credentialMessage: null,
-      success: true,
-      tiers: [{ name: "weekly", utilization: 42, resetsAt: null }],
-      extraUsage: null,
-      error: null,
-      queriedAt: 1,
-    } as unknown as Awaited<ReturnType<typeof subscriptionApi.getQuota>>;
     const getXaiOauthQuota = vi
       .spyOn(subscriptionApi, "getXaiOauthQuota")
       .mockResolvedValue(quota);
@@ -304,13 +371,15 @@ describe("UsageScriptModal Grok official card bound to an xAI account", () => {
         screen.getByRole("button", { name: "usageScript.testScript" }),
       );
 
-      expect(getXaiOauthQuota).toHaveBeenCalledWith("xai-acct-1");
+      expect(getXaiOauthQuota).toHaveBeenCalledWith("xai-acct-1", {
+        type: "local",
+      });
       expect(getQuota).not.toHaveBeenCalled();
-      expect(client.getQueryData(["xai_oauth", "quota", "xai-acct-1"])).toBe(
-        quota,
-      );
       expect(
-        client.getQueryData(["subscription", "quota", "grokbuild"]),
+        client.getQueryData(["xai_oauth", "quota", "local", "xai-acct-1"]),
+      ).toBe(quota);
+      expect(
+        client.getQueryData(["subscription", "quota", "local", "grokbuild"]),
       ).toBeUndefined();
     } finally {
       getXaiOauthQuota.mockRestore();
@@ -436,6 +505,7 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
       expect(getBalance).toHaveBeenCalledWith(
         "https://api.deepseek.com/v1",
         "sk-test-dsh",
+        { type: "local" },
       );
     } finally {
       getBalance.mockRestore();
@@ -511,6 +581,7 @@ describe("UsageScriptModal WorkBuddy credentials", () => {
       expect(getBalance).toHaveBeenCalledWith(
         "https://api.deepseek.com/v1",
         "sk-test-workbuddy",
+        { type: "local" },
       );
     } finally {
       getBalance.mockRestore();
@@ -571,6 +642,7 @@ describe("UsageScriptModal CodeBuddy credentials", () => {
       expect(getBalance).toHaveBeenCalledWith(
         "https://api.deepseek.com/v1",
         "sk-test-codebuddy",
+        { type: "local" },
       );
     } finally {
       getBalance.mockRestore();
@@ -652,6 +724,7 @@ describe.each([
         expect(getBalance).toHaveBeenCalledWith(
           "https://api.deepseek.com/v1",
           apiKey,
+          { type: "local" },
         );
       } finally {
         getBalance.mockRestore();

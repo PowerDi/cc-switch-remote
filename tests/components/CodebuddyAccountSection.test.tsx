@@ -133,6 +133,7 @@ describe("CodebuddyAccountSection", () => {
       "codebuddy_oauth",
       undefined,
       undefined,
+      undefined,
       expect.objectContaining({ onLoginComplete: expect.any(Function) }),
     );
     const current = screen.getByText("alice").parentElement!;

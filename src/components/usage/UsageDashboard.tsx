@@ -58,6 +58,7 @@ import {
   useSessionUsageLastSync,
 } from "@/lib/query/usage";
 import { orderAppIds } from "@/config/appConfig";
+import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
 import { useSettingsQuery } from "@/lib/query";
 import type { AppId } from "@/lib/api/types";
 import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
@@ -639,7 +640,13 @@ export function UsageDashboard({
   // DeepSeek Harness（Web 与 Desktop 的会话用量合并记在 dsh 下）在 Desktop 显示时也算，
   // 当前选中的即使被隐藏也留着，免得筛选状态无处可见
   const { data: settings } = useSettingsQuery(target);
-  const orderedApps = orderAppIds(settings?.appOrder);
+  const localOrder = useAppDisplayOrder(settings, language, {
+    enabled: target.type === "local",
+  });
+  const orderedApps =
+    target.type === "local"
+      ? localOrder.orderedApps
+      : orderAppIds(settings?.appOrder);
   const filterApps = useMemo(() => {
     const visible = { ...DEFAULT_VISIBLE_APPS, ...settings?.visibleApps };
     const rank = new Map(orderedApps.map((app, index) => [app, index]));

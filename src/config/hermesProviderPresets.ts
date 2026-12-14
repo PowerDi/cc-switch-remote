@@ -844,7 +844,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   {
     name: "88API",
     websiteUrl: "https://88api.net",
-    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
+    apiKeyUrl: "https://88api.net/sign-up",
     settingsConfig: {
       name: "88api",
       base_url: "https://api.88api.net",
@@ -879,8 +879,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527.codes",
+    apiKeyUrl: "https://9527.codes/register",
     settingsConfig: {
       name: "9527code",
       base_url: "https://9527.codes",

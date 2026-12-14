@@ -108,6 +108,9 @@ export function GeminiFormFields({
           target: modelFetchTarget,
           baseUrl: modelBaseUrl,
           apiKey,
+          // Gemini CLI discovers models via v1beta with x-goog-api-key.
+          isFullUrl: false,
+          apiFormat: "google-generative-ai",
         })
     )
       .then((models) => {

@@ -55,7 +55,9 @@ describe("providers query freshness", () => {
       wrapper,
     });
     await waitFor(() =>
-      expect(providersApi.getAll).toHaveBeenCalledWith("codebuddy"),
+      expect(providersApi.getAll).toHaveBeenCalledWith("codebuddy", {
+        type: "local",
+      }),
     );
     const before = vi.mocked(providersApi.getAll).mock.calls.length;
 

@@ -18,7 +18,6 @@ use super::{
     provider_router::ProviderRouter,
     providers::codex_oauth_auth::CodexOAuthManager,
     providers::{codex_chat_history::CodexChatHistoryStore, gemini_shadow::GeminiShadowStore},
-    switch_lock::SwitchLockManager,
     types::*,
     ProxyAppHandle, ProxyError,
 };

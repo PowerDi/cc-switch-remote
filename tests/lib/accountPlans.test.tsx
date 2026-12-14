@@ -19,16 +19,67 @@ describe("useAccountQuotaPlans", () => {
       () => useAccountQuotaPlans("codex_oauth", ["a", "b"]),
       { wrapper },
     );
+    act(() => {
+      client.setQueryData(
+        ["codex_oauth", "quota", "remote:server-a", "a", "connection", 1],
+        { success: true, planName: "Remote" },
+      );
+    });
     expect(result.current).toEqual({});
 
     act(() => {
-      client.setQueryData(["codex_oauth", "quota", "a"], {
+      client.setQueryData(["codex_oauth", "quota", "local", "a"], {
         success: true,
         planName: "Pro 200",
       });
-      client.setQueryData(["codex_oauth", "quota", "b"], { success: true });
+      client.setQueryData(["codex_oauth", "quota", "local", "b"], {
+        success: true,
+      });
     });
     expect(result.current).toEqual({ a: "Pro 200" });
+  });
+
+  it("keeps the same account identifier isolated when the selected host changes", () => {
+    const { client, wrapper } = setup();
+    const remote = {
+      type: "remote",
+      profile: {
+        id: "server-a",
+        name: "A",
+        host: "example.test",
+        port: 22,
+        username: "tester",
+        authMethod: { type: "sshAgent" },
+        helperPath: "helper",
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    } as const;
+    client.setQueryData(["copilot", "quota", "local", "a"], {
+      planName: "Desktop",
+    });
+    client.setQueryData(["copilot", "quota", "remote:server-a", "a"], {
+      success: false,
+    });
+    const { result, rerender } = renderHook(
+      (local: boolean) =>
+        useAccountQuotaPlans(
+          "copilot",
+          ["a"],
+          undefined,
+          local ? undefined : remote,
+        ),
+      { wrapper, initialProps: true },
+    );
+    expect(result.current).toEqual({ a: "Desktop" });
+    rerender(false);
+    expect(result.current).toEqual({});
+    act(() => {
+      client.setQueryData(["copilot", "quota", "remote:server-a", "a"], {
+        planName: "Server",
+      });
+    });
+    expect(result.current).toEqual({ a: "Server" });
   });
 
   it("keeps the last plan when a refresh fails", () => {
@@ -38,26 +89,30 @@ describe("useAccountQuotaPlans", () => {
       { wrapper },
     );
     act(() => {
-      client.setQueryData(["xai_oauth", "quota", "a"], {
+      client.setQueryData(["xai_oauth", "quota", "local", "a"], {
         success: true,
         planName: "SuperGrok",
       });
     });
     act(() => {
-      client.setQueryData(["xai_oauth", "quota", "a"], { success: false });
+      client.setQueryData(["xai_oauth", "quota", "local", "a"], {
+        success: false,
+      });
     });
     expect(result.current).toEqual({ a: "SuperGrok" });
 
     // 查成功但没带套餐：不再显示旧的
     act(() => {
-      client.setQueryData(["xai_oauth", "quota", "a"], { success: true });
+      client.setQueryData(["xai_oauth", "quota", "local", "a"], {
+        success: true,
+      });
     });
     expect(result.current).toEqual({});
   });
 
   it("uses the picker for services with their own shape", () => {
     const { client, wrapper } = setup();
-    client.setQueryData(["copilot", "quota", "a"], {
+    client.setQueryData(["copilot", "quota", "local", "a"], {
       success: true,
       plan: "Max",
     });
@@ -75,18 +130,18 @@ describe("useAccountQuotaPlans", () => {
 
   it("clears the displayed plan when the quota query is reset while keeping last plan on failure", () => {
     const { client, wrapper } = setup();
-    client.setQueryData(["codex_oauth", "quota", "default"], {
+    client.setQueryData(["codex_oauth", "quota", "local", "default"], {
       success: true,
       planName: "Pro",
     });
     const { result } = renderHook(
-      () => useQuotaPlan(["codex_oauth", "quota", "default"]),
+      () => useQuotaPlan(["codex_oauth", "quota", "local", "default"]),
       { wrapper },
     );
     expect(result.current).toBe("Pro");
 
     act(() => {
-      client.setQueryData(["codex_oauth", "quota", "default"], {
+      client.setQueryData(["codex_oauth", "quota", "local", "default"], {
         success: false,
       });
     });
@@ -94,7 +149,7 @@ describe("useAccountQuotaPlans", () => {
 
     act(() => {
       void client.resetQueries({
-        queryKey: ["codex_oauth", "quota", "default"],
+        queryKey: ["codex_oauth", "quota", "local", "default"],
       });
     });
     expect(result.current).toBeNull();

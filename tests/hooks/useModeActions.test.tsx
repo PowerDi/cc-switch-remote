@@ -63,7 +63,7 @@ describe("useModeActions", () => {
     const client = createTestQueryClient();
     const statusKey = ["managed-auth-status", "claude_official"];
     const defaultPlanKey = ["claude_official", "default_plan"];
-    const quotaKey = ["subscription", "quota", "claude"];
+    const quotaKey = ["subscription", "quota", "local", "claude"];
     client.setQueryData(statusKey, { accounts: [] });
     client.setQueryData(defaultPlanKey, { subscriptionType: "pro" });
 
@@ -112,7 +112,7 @@ describe("useModeActions", () => {
     const client = createTestQueryClient();
     const statusKey = ["managed-auth-status", "claude_official"];
     const defaultPlanKey = ["claude_official", "default_plan"];
-    const quotaKey = ["subscription", "quota", "claude"];
+    const quotaKey = ["subscription", "quota", "local", "claude"];
     client.setQueryData(statusKey, { accounts: [] });
     client.setQueryData(defaultPlanKey, { subscriptionType: "pro" });
     client.setQueryData(quotaKey, { success: true, tiers: [] });

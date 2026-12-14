@@ -112,14 +112,14 @@ export function useUsageAutoRefresh({
   ]);
 
   useEffect(() => {
-    if (!enabled || !rollingRange) return;
+    if (!enabled || !rollingRange || paused) return;
     const timer = window.setInterval(() => {
       if (focusManager.isFocused()) {
         void queryClient.invalidateQueries({ queryKey: usageKeys.all(target) });
       }
     }, ROLLING_RANGE_REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [enabled, queryClient, rollingRange, target]);
+  }, [enabled, paused, queryClient, rollingRange, target]);
 
   return { syncSessionUsage };
 }

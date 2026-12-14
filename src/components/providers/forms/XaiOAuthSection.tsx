@@ -114,6 +114,14 @@ export const XaiOAuthSection: React.FC<XaiOAuthSectionProps> = ({
 
   const usableAccounts = accounts.filter((account) => !account.requires_reauth);
 
+  // 授权中心第二行的套餐（额度查到才有）
+  const plans = useAccountQuotaPlans(
+    "xai_oauth",
+    accounts.map((account) => account.id),
+    undefined,
+    target,
+  );
+
   // 远端 helper 没有认证能力时，明确说明而不是渲染一个点了会失败的账号区
   if (!isAuthSupported) {
     return (
@@ -189,12 +197,6 @@ export const XaiOAuthSection: React.FC<XaiOAuthSectionProps> = ({
       onConfirm={confirmRemove}
       onCancel={() => setRemoveTarget(null)}
     />
-  );
-
-  // 授权中心第二行的套餐（额度查到才有）
-  const plans = useAccountQuotaPlans(
-    "xai_oauth",
-    accounts.map((account) => account.id),
   );
 
   if (resolvedMode === "manage") {

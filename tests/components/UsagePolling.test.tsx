@@ -121,7 +121,9 @@ describe.each(["footer", "collapsed card"] as const)(
     ])("refreshes every minute for %j", async (options) => {
       await renderUsage(options);
       expect(query).toHaveBeenCalledTimes(1);
-      expect(query).toHaveBeenCalledWith("usage-provider", options.appId);
+      expect(query).toHaveBeenCalledWith("usage-provider", options.appId, {
+        type: "local",
+      });
 
       await advance(60_000);
       expect(query).toHaveBeenCalledTimes(2);

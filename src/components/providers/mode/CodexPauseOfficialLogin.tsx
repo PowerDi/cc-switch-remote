@@ -13,10 +13,10 @@ import { HelpTip } from "@/components/ui/help-tip";
  * Codex 被锁、正看着路由或聚合页时才会找它，所以放在这两个页签的设置侧边栏，开着时页面顶部
  * 还有一条提示可以直接恢复。后端保存时当场重写 Codex 配置，失败会回滚并报错。
  */
-export function useCodexPauseOfficialLogin() {
+export function useCodexPauseOfficialLogin(enabled = true) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { data: settings } = useSettingsQuery();
+  const { data: settings } = useSettingsQuery(undefined, enabled);
   const [saving, setSaving] = useState(false);
 
   const setPaused = async (paused: boolean) => {

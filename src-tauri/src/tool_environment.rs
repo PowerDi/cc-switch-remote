@@ -448,7 +448,7 @@ pub async fn prepare_tool_uninstall(
     .map_err(|e| format!("uninstall plan task join error: {e}"))?
 }
 
-pub async fn run_tool_lifecycle_action(
+pub(crate) async fn run_tool_lifecycle_action(
     progress: ToolLifecycleProgress,
     tools: Vec<String>,
     action: String,
@@ -1246,44 +1246,4 @@ esac
     std::fs::write(path, updated)
         .map_err(|err| format!("Failed to write {}: {err}", path.display()))?;
     Ok(true)
-}
-
-pub(crate) fn apply_outbound_proxy_env(
-    command: &mut std::process::Command,
-    proxy_url: Option<&str>,
-) {
-    let Some(proxy_url) = proxy_url.map(str::trim).filter(|url| !url.is_empty()) else {
-        return;
-    };
-    for key in [
-        "http_proxy",
-        "https_proxy",
-        "all_proxy",
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-    ] {
-        command.env(key, proxy_url);
-    }
-}
-
-pub(crate) const COMMAND_OUTPUT_MAX_BYTES: usize = 1024 * 1024;
-
-pub(crate) fn read_command_pipe_bounded(
-    mut pipe: impl std::io::Read,
-    stream_name: &str,
-) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-
-    let mut output = Vec::with_capacity(8192);
-    pipe.by_ref()
-        .take((COMMAND_OUTPUT_MAX_BYTES + 1) as u64)
-        .read_to_end(&mut output)
-        .map_err(|error| format!("Failed to read command {stream_name}: {error}"))?;
-    if output.len() > COMMAND_OUTPUT_MAX_BYTES {
-        return Err(format!(
-            "Command {stream_name} exceeded {COMMAND_OUTPUT_MAX_BYTES} bytes"
-        ));
-    }
-    Ok(output)
 }

@@ -19,13 +19,13 @@ function setup(saved: Partial<Settings>) {
     invalidate.mock.calls.some(
       ([filters]) =>
         JSON.stringify(filters?.queryKey) ===
-        JSON.stringify(["providers", "qoder"]),
+        JSON.stringify(["providers", "qoder", "local"]),
     );
   const workbuddyInvalidated = () =>
     invalidate.mock.calls.some(
       ([filters]) =>
         JSON.stringify(filters?.queryKey) ===
-        JSON.stringify(["providers", "workbuddy"]),
+        JSON.stringify(["providers", "workbuddy", "local"]),
     );
   return { result, qoderInvalidated, workbuddyInvalidated };
 }

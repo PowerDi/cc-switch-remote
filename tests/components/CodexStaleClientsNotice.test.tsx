@@ -89,7 +89,7 @@ describe("CodexStaleClientsNotice", () => {
     fireEvent.click(screen.getByRole("button", { name: "common.close" }));
     await waitFor(() => expect(acknowledged).toBe(1));
     expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["providers", "codex"],
+      queryKey: ["providers", "codex", "local"],
     });
   });
 
