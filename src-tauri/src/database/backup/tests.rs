@@ -9,8 +9,8 @@ use serial_test::serial;
 #[serial]
 async fn wal_import_and_restore_keep_pragmas_and_invalidate_cached_reads() {
     use crate::app_config::AppType;
-    let home = TestHomeGuard::new();
-    let db_path = home.temp_dir.path().join(".cc-switch/cc-switch.db");
+    let _home = TestHomeGuard::new();
+    let db_path = crate::config::get_app_config_dir().join("cc-switch.db");
     // Real databases may use a non-default page size. Backup into a WAL DB
     // must align the disposable source first, otherwise SQLite returns READONLY.
     Connection::open(&db_path)
@@ -120,24 +120,17 @@ impl TestHomeGuard {
     fn new() -> Self {
         let temp_dir = tempfile::tempdir().expect("create isolated test home");
         let env = EnvVars::new().set("CC_SWITCH_TEST_HOME", temp_dir.path());
-        // Prevent the Windows legacy-HOME fallback without mutating HOME:
-        // an existing default DB keeps get_app_config_dir() anchored under
-        // CC_SWITCH_TEST_HOME and makes import exercise its safety backup.
-        let config_dir = temp_dir.path().join(".cc-switch");
+        // Check isolation before creating the sentinel that makes even
+        // in-memory imports exercise the file-backed safety backup.
+        let config_dir = crate::config::get_app_config_dir();
+        assert_eq!(config_dir, temp_dir.path().join(".cc-switch-remote"));
         std::fs::create_dir_all(&config_dir).expect("create isolated config directory");
         std::fs::File::create(config_dir.join("cc-switch.db"))
             .expect("create isolated database sentinel");
-        let guard = Self {
+        Self {
             _env: env,
             temp_dir,
-        };
-        let resolved = crate::config::get_app_config_dir();
-        assert!(
-            resolved.starts_with(guard.temp_dir.path()),
-            "isolated test home resolved outside its temp directory: {}",
-            resolved.display()
-        );
-        guard
+        }
     }
 
     fn path(&self) -> &std::path::Path {
@@ -1704,6 +1697,42 @@ fn failed_backup_publish_leaves_no_visible_or_temporary_file() -> Result<(), App
 
 #[test]
 #[serial]
+fn backup_validation_failure_does_not_publish_or_mutate_the_source() -> Result<(), AppError> {
+    let _home = TestHomeGuard::new();
+    let db = Database::init()?;
+    db.set_setting("sentinel", "keep")?;
+    let dir = backups_dir()?;
+    let files = || -> std::io::Result<Vec<_>> {
+        let mut names = std::fs::read_dir(&dir)?
+            .map(|entry| entry.map(|e| e.file_name()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        names.sort();
+        Ok(names)
+    };
+    let before = files().unwrap();
+    let error = {
+        let guard = lock_backup_file_operations();
+        let conn = crate::database::lock_conn!(db.conn);
+        Database::backup_database_file_from_conn_with_hooks(
+            &guard,
+            &conn,
+            &[],
+            |path| {
+                std::fs::write(path, b"not a SQLite database")
+                    .map_err(|error| AppError::io(path, error))
+            },
+            |_, _| panic!("a corrupt backup must fail verification before publication"),
+        )
+    }
+    .expect_err("a corrupt backup must not be published");
+    assert!(error.to_string().contains("检查数据库完整性失败"));
+    assert_eq!(files().unwrap(), before);
+    assert_eq!(db.get_setting("sentinel")?.as_deref(), Some("keep"));
+    Ok(())
+}
+
+#[test]
+#[serial]
 fn backup_publish_retries_a_noclobber_name_collision() -> Result<(), AppError> {
     let _test_home = TestHomeGuard::new();
     let _settings = SettingsGuard::with_backup_retain_count(10);
@@ -1736,6 +1765,11 @@ fn backup_publish_retries_a_noclobber_name_collision() -> Result<(), AppError> {
     let published_conn =
         Connection::open_with_flags(&published_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     Database::validate_sqlite_integrity(&published_conn)?;
+    for suffix in super::SQLITE_SIDECAR_SUFFIXES {
+        let mut sidecar = published_path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        assert!(!std::path::Path::new(&sidecar).exists(), "left {suffix}");
+    }
 
     let backup_dir = crate::config::get_app_config_dir().join("backups");
     let temporary_files = std::fs::read_dir(&backup_dir)

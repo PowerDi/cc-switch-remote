@@ -234,18 +234,22 @@ impl CodexChatHistoryStore {
 }
 
 pub fn normalize_responses_request_tool_call_ids(body: &mut Value) -> usize {
+    let continuation = body
+        .get("previous_response_id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.trim().is_empty());
     let Some(input) = body.get_mut("input") else {
         return 0;
     };
-    normalize_responses_item_sequence(input)
+    normalize_responses_item_sequence(input, continuation)
 }
 
-fn normalize_responses_item_sequence(input: &mut Value) -> usize {
+fn normalize_responses_item_sequence(input: &mut Value, continuation: bool) -> usize {
     match input {
-        Value::Array(items) => normalize_responses_items(items),
+        Value::Array(items) => normalize_responses_items(items, continuation),
         Value::Object(_) => {
             let mut items = vec![std::mem::take(input)];
-            let changed = normalize_responses_items(&mut items);
+            let changed = normalize_responses_items(&mut items, continuation);
             *input = items.into_iter().next().unwrap_or(Value::Null);
             changed
         }
@@ -253,7 +257,7 @@ fn normalize_responses_item_sequence(input: &mut Value) -> usize {
     }
 }
 
-fn normalize_responses_items(items: &mut [Value]) -> usize {
+fn normalize_responses_items(items: &mut [Value], continuation: bool) -> usize {
     let mut changed = 0usize;
     let mut pending_call_ids: VecDeque<String> = VecDeque::new();
 
@@ -275,7 +279,16 @@ fn normalize_responses_items(items: &mut [Value]) -> usize {
         }
 
         if is_call_output_item_type(item_type) {
+            if let Some(id) = response_item_call_id(item) {
+                pending_call_ids.retain(|pending| pending != &id);
+                continue;
+            }
             let fallback = pending_call_ids.pop_front();
+            // Preserve standalone receipts for the native Responses compatibility
+            // pass, which keeps their text and images as a normal message.
+            if fallback.is_none() && !continuation && item_type == "function_call_output" {
+                continue;
+            }
             let before = response_item_call_id(item);
             let after = ensure_response_item_call_id(item, index, fallback.as_deref());
             if before != after {
@@ -685,6 +698,20 @@ mod tests {
         assert_eq!(normalize_responses_request_tool_call_ids(&mut request), 2);
         assert_eq!(request["input"][0]["call_id"], "call_0");
         assert_eq!(request["input"][1]["call_id"], "call_0");
+    }
+
+    #[test]
+    fn out_of_order_receipts_do_not_consume_an_unrelated_pending_call() {
+        let mut request = json!({"input":[
+            {"type":"function_call","call_id":"first"},
+            {"type":"function_call","call_id":"second"},
+            {"type":"function_call_output","call_id":"second","output":"2"},
+            {"type":"function_call_output","call_id":"","output":"1"},
+            {"type":"function_call_output","output":"unmatched"}
+        ]});
+        assert_eq!(normalize_responses_request_tool_call_ids(&mut request), 1);
+        assert_eq!(request["input"][3]["call_id"], "first");
+        assert!(request["input"][4].get("call_id").is_none());
     }
 
     #[test]

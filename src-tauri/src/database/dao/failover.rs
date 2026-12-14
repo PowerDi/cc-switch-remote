@@ -245,8 +245,14 @@ mod tests {
         }
         let _ = rustls::crypto::ring::default_provider().install_default();
         let home = crate::test_support::TestHome::new();
+        let config_dir = crate::config::get_app_config_dir();
+        assert_eq!(config_dir, home.path().join(".cc-switch-remote"));
         let db = Arc::new(Database::init().unwrap());
-        let writer = Connection::open(home.path().join(".cc-switch/cc-switch.db")).unwrap();
+        let writer = Connection::open_with_flags(
+            config_dir.join("cc-switch.db"),
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )
+        .unwrap();
         let app = AppType::Codex;
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await

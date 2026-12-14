@@ -1353,7 +1353,7 @@ fn save_settings_file_at_path(
 }
 
 static SETTINGS_STORE: OnceLock<RwLock<AppSettings>> = OnceLock::new();
-static SETTINGS_TRANSACTION: OnceLock<Mutex<()>> = OnceLock::new();
+static SETTINGS_TRANSACTION: Mutex<()> = Mutex::new(());
 static FULL_SETTINGS_SAVE: Mutex<()> = Mutex::new(());
 
 fn settings_store() -> &'static RwLock<AppSettings> {
@@ -1364,26 +1364,18 @@ fn publish_settings(path: &Path, settings: AppSettings) {
     if AppSettings::settings_path().as_deref() != Some(path) {
         return;
     }
-    let mut guard = SETTINGS_STORE
-        .get_or_init(|| RwLock::new(settings.clone()))
-        .write()
-        .unwrap_or_else(|error| error.into_inner());
+    let store = SETTINGS_STORE.get_or_init(|| RwLock::new(settings.clone()));
+    let mut guard = store.write().unwrap_or_else(|error| error.into_inner());
     *guard = settings;
+    store.clear_poison();
 }
 
 fn settings_transaction() -> MutexGuard<'static, ()> {
-    SETTINGS_TRANSACTION
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|error| {
-            log::warn!("设置事务锁已毒化，继续使用恢复值: {error}");
-            error.into_inner()
-        })
+    crate::sync_utils::lock_file_operation(&SETTINGS_TRANSACTION)
 }
 
-// Writers hold the write lock while writing settings.json, build a new value
-// separately and replace the cached snapshot only after it is ready. A panic cannot expose a partially mutated AppSettings, so
-// every reader can recover the same committed value instead of using defaults.
+// Writers edit a separate snapshot under the transaction and file locks. Only
+// a complete, committed snapshot is published under the cache write lock.
 fn read_settings() -> RwLockReadGuard<'static, AppSettings> {
     settings_store().read().unwrap_or_else(|poisoned| {
         let guard = poisoned.into_inner();
@@ -2507,17 +2499,40 @@ mod tests {
             qoder_config_dir: Some("/custom/qoder".into()),
             qoder_cn_config_dir: Some("/custom/qoder-cn".into()),
             current_provider_claude: Some("local-provider".into()),
-            webdav_sync: Some(WebDavSyncSettings::default()),
-            s3_sync: Some(S3SyncSettings::default()),
+            webdav_sync: Some(WebDavSyncSettings {
+                password: "fixture-dav-password".into(),
+                ..Default::default()
+            }),
+            s3_sync: Some(S3SyncSettings {
+                secret_access_key: "fixture-s3-secret".into(),
+                ..Default::default()
+            }),
             ..Default::default()
         };
-        *settings_store().write().unwrap() = configured;
+        update_settings(configured).unwrap();
+        let path = AppSettings::settings_path().unwrap();
+        let committed = fs::read(&path).unwrap();
+
+        // A failed edit poisons the transaction lock before the cache is touched.
+        assert!(std::panic::catch_unwind(|| {
+            let _ = mutate_settings(|next| {
+                next.current_provider_claude = None;
+                next.webdav_sync = None;
+                next.s3_sync = None;
+                panic!("settings edit interrupted before commit");
+            });
+        })
+        .is_err());
+        assert!(SETTINGS_TRANSACTION.is_poisoned());
+        assert!(!settings_store().is_poisoned());
+        assert!(fs::read(&path).unwrap() == committed);
+
+        // Exercise recovery of the separate snapshot lock for every reader.
         let poison = || {
+            assert!(!settings_store().is_poisoned());
             assert!(std::panic::catch_unwind(|| {
-                let _ = mutate_settings(|next| {
-                    next.current_provider_claude = None;
-                    panic!("settings edit interrupted before commit");
-                });
+                let _guard = settings_store().write().unwrap();
+                panic!("settings cache publication interrupted");
             })
             .is_err());
             assert!(settings_store().is_poisoned());
@@ -2574,10 +2589,21 @@ mod tests {
             get_current_provider(&AppType::Claude).as_deref(),
             Some("local-provider")
         );
+        // The provider pointer comes from disk. Check the cached value as well.
+        assert_eq!(
+            get_settings().current_provider_claude.as_deref(),
+            Some("local-provider")
+        );
         poison();
-        assert!(get_webdav_sync_settings().is_some());
+        assert_eq!(
+            get_webdav_sync_settings().unwrap().password,
+            "fixture-dav-password"
+        );
         poison();
-        assert!(get_s3_sync_settings().is_some());
+        assert_eq!(
+            get_s3_sync_settings().unwrap().secret_access_key,
+            "fixture-s3-secret"
+        );
         poison();
         assert_eq!(
             get_settings().current_provider_claude.as_deref(),
@@ -2591,13 +2617,25 @@ mod tests {
             get_current_provider(&AppType::Claude).as_deref(),
             Some("updated-provider")
         );
+        assert!(!settings_store().is_poisoned());
+        assert!(!SETTINGS_TRANSACTION.is_poisoned());
         assert_eq!(
-            AppSettings::load_from_file()
-                .current_provider_claude
-                .as_deref(),
+            get_settings().current_provider_claude.as_deref(),
             Some("updated-provider")
         );
-        assert!(!settings_store().is_poisoned());
+        let saved = AppSettings::load_from_file();
+        assert_eq!(
+            saved.current_provider_claude.as_deref(),
+            Some("updated-provider")
+        );
+        assert_eq!(saved.webdav_sync.unwrap().password, "fixture-dav-password");
+        assert_eq!(
+            saved.s3_sync.unwrap().secret_access_key,
+            "fixture-s3-secret"
+        );
+        let frontend = get_settings_for_frontend();
+        assert!(frontend.webdav_sync.unwrap().password.is_empty());
+        assert!(frontend.s3_sync.unwrap().secret_access_key.is_empty());
     }
 
     #[test]

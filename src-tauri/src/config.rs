@@ -846,7 +846,9 @@ fn join_link_target(parent: &Path, target: &Path) -> PathBuf {
 /// 失败时临时文件留在原处：写入引擎的 pending 指着它，下次恢复要靠它前滚（目标文件被
 /// 占用、只读这类失败，过后多半能补完）。只做一次性原子写的调用方自己删。
 pub(crate) fn commit_staged(tmp: &Path, path: &Path) -> Result<(), AppError> {
-    commit_staged_with_options(tmp, path, AtomicWriteFailure::None)
+    // 写入引擎和崩溃恢复传入的是原始路径，可能仍是软链接。
+    let resolved = resolve_symlink_target(path);
+    commit_staged_with_options(tmp, &resolved, AtomicWriteFailure::None)
 }
 
 fn commit_staged_with_options(
@@ -1215,6 +1217,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn atomic_write_writes_through_symlinks_and_keeps_them() {
+        use std::os::unix::fs::PermissionsExt;
+
         let dir = tempfile::tempdir().unwrap();
         let dotfiles = dir.path().join("dotfiles");
         let home = dir.path().join("home");
@@ -1264,6 +1268,12 @@ mod tests {
             .file_type()
             .is_symlink());
         assert_eq!(std::fs::read(&real).unwrap(), b"engine contents");
+        assert!(!tmp.exists());
+        assert!(hop.is_symlink());
+        assert_eq!(
+            std::fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     /// 链接所在目录本身是目录软链、相对目标带 `..` 时，`..` 要按真实目录回退。

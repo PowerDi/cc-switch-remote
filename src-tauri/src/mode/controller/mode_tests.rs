@@ -309,6 +309,16 @@ async fn a_route_switch_with_the_same_contract_leaves_the_client_file_alone() {
     enter(&state, &AppType::Claude, false).await.expect("enter");
     let before = settled_bytes();
     let mtime = fs::metadata(settings_path()).unwrap().modified().unwrap();
+    // 云同步可能带回已关闭的旧标记，设备的路由模式仍优先，不能触发直连清理。
+    state
+        .db
+        .set_proxy_flags_sync(&AppType::Claude, false, false)
+        .unwrap();
+    state
+        .db
+        .save_live_backup(&AppType::Claude, USER_SETTINGS)
+        .await
+        .unwrap();
 
     // 契约相同时客户端文件不读也不写：连读权限都拿掉，换路由照样成功。
     #[cfg(unix)]
@@ -328,6 +338,13 @@ async fn a_route_switch_with_the_same_contract_leaves_the_client_file_alone() {
         fs::metadata(settings_path()).unwrap().modified().unwrap(),
         mtime
     );
+    let backup = state
+        .db
+        .get_live_backup(&AppType::Claude)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(backup.original_config, USER_SETTINGS);
     assert_eq!(in_use(&state, &AppType::Claude).as_deref(), Some("b"));
     assert_eq!(direct(&state, &AppType::Claude).as_deref(), Some("a"));
 
@@ -885,12 +902,25 @@ async fn startup_moves_legacy_takeover_state_over_to_the_modes() {
                 .is_none(),
             "the old version would replay a leftover backup row after a downgrade"
         );
-        let drained = home.dir.path().join(".cc-switch/backups/proxy-live-backup");
+        let drained = crate::config::device_state_dir().join("backups/proxy-live-backup");
+        assert!(drained.starts_with(home.dir.path().join(".cc-switch-remote")));
+        assert!(!home.dir.path().join(".cc-switch/backups").exists());
+        let mut files = fs::read_dir(&drained).unwrap();
+        let path = files.next().expect("kept aside as a file").unwrap().path();
+        assert!(files.next().is_none(), "exactly one archived backup");
+        let archived: Value = crate::config::read_json_file(&path).unwrap();
         assert_eq!(
-            fs::read_dir(&drained).unwrap().count(),
-            1,
-            "kept aside as a file"
+            archived["originalConfig"]["env"]["ANTHROPIC_BASE_URL"],
+            "https://stale.example"
         );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
         let migrated = mode(&AppType::Claude);
         let live = settings();
         assert_eq!(live["hooks"], json!({}));
@@ -906,6 +936,38 @@ async fn startup_moves_legacy_takeover_state_over_to_the_modes() {
             assert!(!state.proxy_service.is_running().await);
         }
     }
+}
+
+#[tokio::test]
+#[serial]
+async fn direct_switch_keeps_the_backup_if_private_archiving_fails() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let app = AppType::Claude;
+    let state = state_with(
+        app.clone(),
+        &[
+            claude("a", "https://a.example", json!({})),
+            claude("b", "https://b.example", json!({})),
+        ],
+        "a",
+    )
+    .await;
+    let backup = r#"{"env":{"ANTHROPIC_AUTH_TOKEN":"stale-key"}}"#;
+    state.db.save_live_backup(&app, backup).await.unwrap();
+    let dir = crate::config::device_state_dir().join("backups");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("proxy-live-backup"), "not a directory").unwrap();
+
+    let result = ProviderService::switch(&state, app.clone(), "b").unwrap();
+    assert_eq!(
+        result.warnings,
+        ["disabled_takeover_residue_cleanup_failed"]
+    );
+    assert_eq!(direct(&state, &app).as_deref(), Some("b"));
+    assert_eq!(settings()["env"]["ANTHROPIC_AUTH_TOKEN"], "sk-b");
+    let retained = state.db.get_live_backup(&app).await.unwrap().unwrap();
+    assert_eq!(retained.original_config, backup);
 }
 
 #[tokio::test]

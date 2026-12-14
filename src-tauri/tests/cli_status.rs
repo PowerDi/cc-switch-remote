@@ -362,7 +362,7 @@ fn log_config_round_trip_through_json_cli() {
 
 #[test]
 #[serial]
-fn routing_circuit_breaker_commands_round_trip_through_json_cli() {
+fn routing_circuit_breaker_rejects_retired_global_config_and_preserves_health_commands() {
     let (
         add_provider_response,
         set_response,
@@ -436,12 +436,17 @@ fn routing_circuit_breaker_commands_round_trip_through_json_cli() {
         add_provider_response["ok"], true,
         "add_provider_response={add_provider_response:?}"
     );
-    assert_eq!(set_response["ok"], true);
-    assert!(set_response["error"].is_null());
-    assert_eq!(get_response["ok"], true);
-    assert_eq!(get_response["data"]["failureThreshold"], 6);
-    assert_eq!(get_response["data"]["successThreshold"], 3);
-    assert_eq!(get_response["data"]["timeoutSeconds"], 90);
+    for (response, code) in [
+        (set_response, "routing_circuit_breaker_set_failed"),
+        (get_response, "routing_circuit_breaker_get_failed"),
+    ] {
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["error"]["code"], code);
+        assert!(response["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("per app"));
+    }
     assert_eq!(health_response["ok"], true);
     assert_eq!(health_response["data"]["provider_id"], "provider-a");
     assert_eq!(health_response["data"]["app_type"], "codex");
@@ -659,6 +664,11 @@ fn routing_config_commands_round_trip_through_json_cli() {
     assert_eq!(get_app_response["data"]["appType"], "codex");
     assert_eq!(get_app_response["data"]["maxRetries"], 5);
     assert_eq!(get_app_response["data"]["streamingIdleTimeout"], 150);
+    assert_eq!(get_app_response["data"]["circuitFailureThreshold"], 8);
+    assert_eq!(get_app_response["data"]["circuitSuccessThreshold"], 3);
+    assert_eq!(get_app_response["data"]["circuitTimeoutSeconds"], 75);
+    assert_eq!(get_app_response["data"]["circuitErrorRateThreshold"], 0.55);
+    assert_eq!(get_app_response["data"]["circuitMinRequests"], 11);
     assert_eq!(available_response["ok"], true);
     assert_eq!(available_response["data"][0]["id"], "provider-b");
     assert_eq!(add_queue_response["ok"], true);

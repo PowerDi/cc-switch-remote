@@ -195,7 +195,7 @@ impl Database {
         //
         // 兼容旧数据库：
         // - 老版本 proxy_config 是单例表（没有 app_type 列），此时不能执行三行 seed insert；
-        // - 旧表会在 apply_schema_migrations() 中迁移为三行结构后再插入。
+        // - 旧表会在 apply_schema_migrations_on_conn() 中迁移为三行结构后再插入。
         if Self::has_column(conn, "proxy_config", "app_type")? {
             conn.execute(
                 "INSERT OR IGNORE INTO proxy_config (app_type, max_retries,
@@ -497,12 +497,6 @@ impl Database {
         );
 
         Ok(())
-    }
-
-    /// 应用 Schema 迁移
-    pub(crate) fn apply_schema_migrations(&self) -> Result<(), AppError> {
-        let conn = lock_conn!(self.conn);
-        Self::apply_schema_migrations_on_conn(&conn)
     }
 
     /// 在指定连接上应用 Schema 迁移
@@ -5355,7 +5349,7 @@ mod tests {
     }
 
     #[test]
-    fn migrate_v20_to_v23_preserves_remote_provider_and_enablement_state() -> Result<(), AppError> {
+    fn migrate_v20_to_current_preserves_remote_provider_and_flags() -> Result<(), AppError> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(
             "CREATE TABLE mcp_servers (id TEXT PRIMARY KEY, enabled_pi BOOLEAN NOT NULL DEFAULT 0);
@@ -5367,13 +5361,20 @@ mod tests {
         )?;
         Database::set_user_version(&conn, 20)?;
         Database::apply_schema_migrations_on_conn(&conn)?;
-        assert_eq!(Database::get_user_version(&conn)?, 23);
-        let flags: (i64, i64, i64, i64) = conn.query_row(
-            "SELECT enabled_pi, enabled_agy, enabled_kimi, enabled_omp FROM mcp_servers",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )?;
-        assert_eq!(flags, (1, 0, 0, 0));
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        for table in ["mcp_servers", "skills"] {
+            let flags: (i64, i64, i64, i64) = conn.query_row(
+                &format!(
+                    "SELECT enabled_pi, enabled_agy, enabled_kimi, enabled_qoder FROM {table}"
+                ),
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+            assert_eq!(flags, (1, 0, 0, 0), "{table}");
+        }
+        let enabled_omp: i64 =
+            conn.query_row("SELECT enabled_omp FROM mcp_servers", [], |r| r.get(0))?;
+        assert_eq!(enabled_omp, 0);
         let config: String = conn.query_row(
             "SELECT settings_config FROM providers WHERE id = 'remote'",
             [],

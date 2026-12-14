@@ -61,17 +61,8 @@ pub(crate) async fn resolve_copilot_base_url_override(
 }
 
 pub(crate) fn is_copilot_provider(provider: &crate::provider::Provider) -> bool {
-    provider
-        .meta
-        .as_ref()
-        .and_then(|meta| meta.provider_type.as_deref())
-        == Some("github_copilot")
-        || provider
-            .settings_config
-            .pointer("/env/ANTHROPIC_BASE_URL")
-            .and_then(|value| value.as_str())
-            .map(|url| url.contains("githubcopilot.com"))
-            .unwrap_or(false)
+    use crate::provider_kind::ProviderKind;
+    ProviderKind::of(provider) == Some(ProviderKind::GitHubCopilot)
 }
 
 /// 健康状态枚举

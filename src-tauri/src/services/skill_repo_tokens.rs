@@ -22,7 +22,13 @@ use crate::sync_utils::MutexExt;
 const INDEX_FILE: &str = "skill-repo-tokens.json";
 /// 钥匙串条目的 service（macOS）/ 目标名前缀（Windows），account 是主机名
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
-const KEYCHAIN_SERVICE: &str = "cc-switch-skill-repo";
+fn keychain_service() -> &'static str {
+    if crate::config::uses_isolated_dev_config_dir() {
+        "cc-switch-remote-dev-skill-repo"
+    } else {
+        "cc-switch-remote-skill-repo"
+    }
+}
 /// GitHub、GitLab、Gitea 的令牌都在百字以内，留足余量；也远小于 Windows 凭据 2560 字节的上限
 const MAX_TOKEN_LEN: usize = 1024;
 
@@ -65,11 +71,9 @@ pub struct RepoTokenStore {
 }
 
 impl RepoTokenStore {
-    /// 本机的那一份：清单在 `~/.cc-switch/` 下（同 settings.json，不受数据目录覆盖影响）。
+    /// 本机的那一份：清单保存在 Remote 设备目录（同 settings.json，不受数据目录覆盖影响）。
     pub fn system() -> Self {
-        let index_path = crate::config::get_home_dir()
-            .join(".cc-switch")
-            .join(INDEX_FILE);
+        let index_path = crate::config::device_state_dir().join(INDEX_FILE);
         Self::new(index_path, system_backend())
     }
 
@@ -261,13 +265,13 @@ struct SystemKeychain;
 #[cfg(target_os = "macos")]
 impl SecretBackend for SystemKeychain {
     fn read(&self, host: &str) -> Result<Option<String>> {
-        macos::read(KEYCHAIN_SERVICE, host)
+        macos::read(keychain_service(), host)
     }
     fn write(&self, host: &str, token: &str) -> Result<()> {
-        macos::write(KEYCHAIN_SERVICE, host, token)
+        macos::write(keychain_service(), host, token)
     }
     fn delete(&self, host: &str) -> Result<()> {
-        macos::delete(KEYCHAIN_SERVICE, host)
+        macos::delete(keychain_service(), host)
     }
 }
 
@@ -371,7 +375,7 @@ mod wincred {
     }
 
     pub fn target(host: &str) -> String {
-        format!("{}:{host}", super::KEYCHAIN_SERVICE)
+        format!("{}:{host}", super::keychain_service())
     }
 
     pub fn read(target: &str) -> Result<Option<String>> {
@@ -494,6 +498,22 @@ pub(crate) mod tests {
             .as_str()
             .unwrap()
             .to_string()
+    }
+
+    #[test]
+    fn system_index_is_isolated_from_upstream() {
+        let store = RepoTokenStore::system();
+        assert_eq!(
+            store.index_path,
+            crate::config::device_state_dir().join(INDEX_FILE)
+        );
+        assert_ne!(
+            store.index_path,
+            crate::config::get_home_dir()
+                .join(".cc-switch")
+                .join(INDEX_FILE)
+        );
+        assert!(keychain_service().starts_with("cc-switch-remote-"));
     }
 
     #[test]

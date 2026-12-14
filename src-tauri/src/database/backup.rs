@@ -694,6 +694,16 @@ impl Database {
             .map_err(|e| AppError::Database(e.to_string()))?;
         Self::complete_backup(&backup, "创建数据库安全备份")?;
         drop(backup);
+
+        // SQLite backup copies the live WAL header. Make only the private
+        // snapshot self-contained before either read-only verification opens
+        // it, otherwise those readers leave -wal and -shm files behind.
+        let mode: String = dest_conn.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))?;
+        if mode != "delete" {
+            return Err(AppError::Database(format!(
+                "无法生成独立的数据库安全备份，日志模式为 {mode}"
+            )));
+        }
         dest_conn
             .close()
             .map_err(|(_, error)| AppError::Database(format!("关闭数据库安全备份失败: {error}")))?;

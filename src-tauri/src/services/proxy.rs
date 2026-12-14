@@ -247,18 +247,9 @@ impl ProxyService {
             .await
             .map_err(|e| format!("获取代理配置失败: {e}"))?;
 
-        // 4. 创建并启动服务器
-        let app_handle = self.app_handle.read().await.clone();
-        let server = ProxyServer::new_with_failover_state(
-            config.clone(),
-            self.db.clone(),
-            app_handle,
-            self.headless_app_state_handle(),
-            self.codex_oauth_manager.clone(),
-            self.managed_auth_runtime.clone(),
-        );
-        let info = server
-            .start()
+        // 首次启动和重启都先绑定并回写实际端口，再发布运行状态。
+        let (server, info) = self
+            .start_with(&config)
             .await
             .map_err(|e| format!("启动代理服务器失败: {e}"))?;
         if !previous.proxy_enabled {
@@ -656,7 +647,7 @@ impl ProxyService {
         *server_guard = None;
 
         let error = match self.start_with(&new_config).await {
-            Ok(server) => {
+            Ok((server, _)) => {
                 *server_guard = Some(server);
                 log::info!("代理配置已更新，服务器已自动重启应用最新配置");
                 return Ok(true);
@@ -675,7 +666,10 @@ impl ProxyService {
     }
 
     /// 按 `config` 起一个新服务，动态端口回写进库。
-    async fn start_with(&self, config: &ProxyConfig) -> Result<ProxyServer, String> {
+    async fn start_with(
+        &self,
+        config: &ProxyConfig,
+    ) -> Result<(ProxyServer, ProxyServerInfo), String> {
         let app_handle = self.app_handle.read().await.clone();
         let server = ProxyServer::new_with_failover_state(
             config.clone(),
@@ -693,7 +687,7 @@ impl ProxyService {
             let _ = server.stop().await;
             return Err(e);
         }
-        Ok(server)
+        Ok((server, info))
     }
 
     async fn restore_and_start(&self, previous: GlobalProxyConfig) -> Result<ProxyServer, String> {
@@ -706,7 +700,7 @@ impl ProxyService {
             .get_listen_config()
             .await
             .map_err(|e| format!("获取代理配置失败: {e}"))?;
-        self.start_with(&config).await
+        self.start_with(&config).await.map(|(server, _)| server)
     }
 
     /// 检查服务器是否正在运行
@@ -823,6 +817,9 @@ mod tests {
         assert_ne!(port, 0);
         assert_eq!(second.unwrap().port, port);
         assert_eq!(service.get_status().await.unwrap().port, port);
+        let saved = db.get_global_proxy_config().await.unwrap();
+        assert!(saved.proxy_enabled);
+        assert_eq!(saved.listen_port, port);
         service.stop().await.unwrap();
     }
 

@@ -288,6 +288,20 @@ impl Database {
 
         let conn =
             Connection::open(db_path).map_err(|error| AppError::Database(error.to_string()))?;
+        // Restrict new and existing credential stores before SQLite can create
+        // journals or WAL files using the database's permissions.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Err(error) =
+                std::fs::set_permissions(db_path, std::fs::Permissions::from_mode(0o600))
+            {
+                log::warn!(
+                    "Failed to restrict permissions on {}: {error}",
+                    db_path.display()
+                );
+            }
+        }
         conn.execute("PRAGMA foreign_keys = ON;", [])
             .map_err(|error| AppError::Database(error.to_string()))?;
         if !db_exists {
@@ -322,11 +336,17 @@ impl Database {
         // journal_mode=WAL rewrites the file header even before the first DDL.
         // Keep it behind both the version guard and the verified backup.
         {
-            let conn = lock_conn!(db.conn);
+            let mut conn = lock_conn!(db.conn);
             Self::configure_connection(&conn)?;
+            // A one-shot command can start alongside the long-lived helper. Take
+            // the writer lock before reading the schema so neither process has to
+            // promote an obsolete WAL snapshot to a writer (SQLITE_BUSY_SNAPSHOT).
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            Self::ensure_schema_version_supported(Self::get_user_version(&tx)?, SCHEMA_VERSION)?;
+            Self::create_tables_on_conn(&tx)?;
+            Self::apply_schema_migrations_on_conn(&tx)?;
+            tx.commit()?;
         }
-        db.create_tables()?;
-        db.apply_schema_migrations()?;
         if let Err(error) = db.ensure_incremental_auto_vacuum() {
             log::warn!("Failed to ensure incremental auto-vacuum: {error}");
         }
@@ -522,17 +542,27 @@ mod permission_tests {
     #[test]
     #[serial]
     fn database_init_restricts_db_file_to_0600_on_unix() {
-        let _home = TempUserHome::new();
-        let _db = Database::init().expect("Database::init");
-        let db_path = crate::config::get_app_config_dir().join("cc-switch.db");
-        let mode = std::fs::metadata(&db_path)
-            .expect("db metadata")
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(
-            mode, 0o600,
-            "cc-switch.db contains credentials and must be 0600 on Unix, got {mode:o}"
-        );
+        let home = TempUserHome::new();
+        let config_dir = crate::config::get_app_config_dir();
+        assert_eq!(config_dir, home.path().join(".cc-switch-remote"));
+        let db_path = config_dir.join("cc-switch.db");
+        let assert_private = || {
+            let mode = std::fs::metadata(&db_path)
+                .expect("db metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(
+                mode, 0o600,
+                "cc-switch.db contains credentials and must be 0600 on Unix, got {mode:o}"
+            );
+        };
+        let db = Database::init().expect("Database::init");
+        assert_private();
+        drop(db);
+
+        std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let _db = Database::init().expect("reopen existing database");
+        assert_private();
     }
 }

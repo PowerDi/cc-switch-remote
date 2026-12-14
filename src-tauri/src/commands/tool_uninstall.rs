@@ -1055,7 +1055,7 @@ mod tests {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "commands::misc::tool_uninstall::tests::windows_npm_path_fallback_uses_batch_compatible_path",
+                "tool_environment::tool_uninstall::tests::windows_npm_path_fallback_uses_batch_compatible_path",
                 "--nocapture",
             ])
             .env(FIXTURE_ROOT, temp.path())

@@ -329,6 +329,30 @@ fn dev_database_rejects_release_store_override() -> Result<(), AppError> {
 
 #[test]
 #[serial]
+fn concurrent_helper_startup_keeps_committed_settings() -> Result<(), AppError> {
+    let home = TestHomeGuard::new();
+    assert_eq!(crate::config::get_app_config_dir(), home.config_dir());
+    let db = Database::init()?;
+    db.set_setting("sentinel", "committed")?;
+    let ready = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                ready.wait();
+                let opened = Database::init().expect("open concurrent helper connection");
+                assert_eq!(
+                    opened.get_setting("sentinel").unwrap().as_deref(),
+                    Some("committed")
+                );
+            });
+        }
+    });
+    assert_eq!(db.get_setting("sentinel")?.as_deref(), Some("committed"));
+    Ok(())
+}
+
+#[test]
+#[serial]
 fn v23_backup_precedes_wal_and_schema_upgrade() -> Result<(), AppError> {
     let home = TestHomeGuard::new();
     let dir = home.config_dir();

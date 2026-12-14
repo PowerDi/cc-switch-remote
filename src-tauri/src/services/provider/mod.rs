@@ -2486,6 +2486,41 @@ command = "legacy-cmd"
         app_config.enabled = false;
         futures::executor::block_on(db.update_proxy_config_for_app(app_config))
             .expect("mark routing disabled");
+        futures::executor::block_on(db.update_provider_health_with_threshold(
+            "third-party",
+            &AppType::Claude,
+            false,
+            None,
+            1,
+        ))
+        .unwrap();
+        let failures = || {
+            futures::executor::block_on(db.get_provider_health("third-party", &AppType::Claude))
+                .unwrap()
+                .consecutive_failures
+        };
+
+        // 解析失败时不能从旧快照回放凭据、提前删备份或清空健康记录。
+        let path = get_claude_settings_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "{broken").unwrap();
+        ProviderService::switch(&state, AppType::Claude, "openai-official")
+            .expect_err("invalid live settings must block the switch");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{broken");
+        let retained = futures::executor::block_on(db.get_live_backup(&AppType::Claude))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&retained.original_config).unwrap(),
+            original_live
+        );
+        assert_eq!(failures(), 1);
+        assert_eq!(
+            db.get_current_provider(&AppType::Claude)
+                .unwrap()
+                .as_deref(),
+            Some("third-party")
+        );
 
         write_json_file(
             &get_claude_settings_path(),
@@ -2498,8 +2533,12 @@ command = "legacy-cmd"
         )
         .expect("seed stale taken-over live");
 
-        ProviderService::switch(&state, AppType::Claude, "openai-official")
+        let switched = ProviderService::switch(&state, AppType::Claude, "openai-official")
             .expect("switch should self-heal disabled takeover residue after commit");
+        assert!(switched.warnings.is_empty());
+        assert!(switched.route.is_none());
+        assert_eq!(failures(), 0);
+        assert!(!fs::read_to_string(&path).unwrap().contains("real-token"));
 
         assert!(
             futures::executor::block_on(db.get_live_backup(&crate::app_config::AppType::Claude))
@@ -8159,8 +8198,36 @@ impl ProviderService {
             });
         }
 
-        // Normal mode: full switch with Live config write
-        Self::switch_normal(state, app_type, id, providers)
+        // Helper 直连切换不经过桌面启动迁移。旧接管记录不能改变模式，也不能在切换
+        // 提交前回放或删除。只在持有该应用的切换锁时处理已关闭接管的残留。
+        let disabled = app_type.spec().local_proxy && !state.db.get_proxy_flags_sync(&app_type).0;
+        let had_placeholder = disabled && state.proxy_service.live_has_proxy_placeholder(&app_type);
+        let mut result = Self::switch_normal(state, app_type.clone(), id, providers)?;
+        if disabled {
+            let cleanup = futures::executor::block_on(async {
+                if let Some(backup) = state.db.get_live_backup(&app_type).await? {
+                    crate::mode::controller::archive_legacy_backup(state, &app_type, &backup)
+                        .await?;
+                } else if !had_placeholder {
+                    return Ok(());
+                }
+                state
+                    .proxy_service
+                    .clear_provider_health_for_app(&app_type)
+                    .await
+            });
+            if let Err(error) = cleanup {
+                log::warn!(
+                    "{} 供应商切换已提交，但清理已关闭接管残留失败: {}",
+                    app_type.as_str(),
+                    crate::error_for_log(&error.to_string())
+                );
+                result
+                    .warnings
+                    .push("disabled_takeover_residue_cleanup_failed".to_string());
+            }
+        }
+        Ok(result)
     }
 
     /// Normal switch flow (non-proxy mode)

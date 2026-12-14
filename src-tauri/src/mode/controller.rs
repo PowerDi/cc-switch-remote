@@ -2127,40 +2127,41 @@ async fn drain_legacy_backup(state: &AppState, app: &AppType) -> bool {
             return false;
         }
     };
+    if let Err(error) = archive_legacy_backup(state, app, &backup).await {
+        log::warn!(
+            "转存 {} 的旧接管备份失败，保留数据库里的备份行: {}",
+            app.as_str(),
+            crate::error_for_log(&error.to_string())
+        );
+    }
+    true
+}
+
+/// 启动迁移和直连切换共用。备份可能含凭据，只在当前设备私有写入成功后删除旧行。
+pub(crate) async fn archive_legacy_backup(
+    state: &AppState,
+    app: &AppType,
+    backup: &crate::proxy::types::LiveBackup,
+) -> Result<(), AppError> {
     let dir = crate::config::device_state_dir()
         .join("backups")
         .join("proxy-live-backup");
-    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.9fZ");
     let path = dir.join(format!("{}-{stamp}.json", app.as_str()));
-    let saved = serde_json::to_vec_pretty(&json!({
+    let saved = json!({
         "app": app.as_str(),
         "backedUpAt": backup.backed_up_at,
         "originalConfig": serde_json::from_str::<Value>(&backup.original_config)
-            .unwrap_or(Value::String(backup.original_config.clone())),
-    }))
-    .map_err(err)
-    .and_then(|bytes| {
-        std::fs::create_dir_all(&dir).map_err(err)?;
-        crate::config::atomic_write_private(&path, &bytes).map_err(err)
+            .unwrap_or_else(|_| Value::String(backup.original_config.clone())),
     });
-    match saved {
-        Ok(()) => {
-            if let Err(error) = state.db.delete_live_backup(app).await {
-                log::warn!("删除 {} 的旧接管备份失败: {error}", app.as_str());
-            } else {
-                log::info!(
-                    "{} 的旧接管备份已转存到 {} 并从数据库删除",
-                    app.as_str(),
-                    path.display()
-                );
-            }
-        }
-        Err(error) => log::warn!(
-            "转存 {} 的旧接管备份失败，保留数据库里的备份行: {error}",
-            app.as_str()
-        ),
-    }
-    true
+    crate::config::write_json_file_private(&path, &saved)?;
+    state.db.delete_live_backup(app).await?;
+    log::info!(
+        "{} 的旧接管备份已转存到 {} 并从数据库删除",
+        app.as_str(),
+        path.display()
+    );
+    Ok(())
 }
 
 /// 给前端：直连指针（代理模式下退出代理时写回的那家）。
