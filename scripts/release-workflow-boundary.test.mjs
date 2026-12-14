@@ -196,6 +196,11 @@ test('Windows title and tray tooltip preserve fork identity', () => {
     JSON.parse(read('src-tauri/tauri.windows.conf.json')).app.windows[0].title,
     'CC Switch Remote',
   );
-  assert.match(read('src-tauri/src/lib.rs'), /\.tooltip\("CC Switch Remote"\)/);
+  assert.match(read('src-tauri/src/lib.rs'), /\.tooltip\(tray::DEFAULT_TRAY_TOOLTIP\)/);
+  const tray = read('src-tauri/src/tray.rs');
+  assert.match(tray, /DEFAULT_TRAY_TOOLTIP: &str = "CC Switch Remote"/);
+  const warnings = [...tray.matchAll(/tooltip_problem: "([^"]+)"/g)];
+  assert.equal(warnings.length, 8);
+  for (const [, message] of warnings) assert.ok(message.startsWith('CC Switch Remote · '));
   assert.doesNotMatch(read('src-tauri/src/lib.rs'), /\.tooltip\("CC Switch"\)/);
 });
