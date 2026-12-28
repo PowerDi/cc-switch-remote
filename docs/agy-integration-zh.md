@@ -4,14 +4,14 @@
 
 `agy` 是独立应用 ID，复用 CCS 的供应商、Skills、MCP、会话和用量页面。它与 Gemini CLI 的数据库标记、供应商选择和文件路径分别管理。此次在已有未完成实现上直接补齐；不迁移或覆盖 Gemini CLI 的配置。
 
-| 功能       | 实现                                                           | 数据来源 / 写入目标                                       |
-| ---------- | -------------------------------------------------------------- | --------------------------------------------------------- |
-| 供应商切换 | 切换式：第三方卡写 Enterprise Gateway，官方卡清掉网关回到 Google 登录 | `~/.gemini/config/config.json` 顶层的 `gateway`、`models`、`caCertPath` |
+| 功能       | 实现                                                                            | 数据来源 / 写入目标                                                        |
+| ---------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| 供应商切换 | 切换式：第三方卡写 Enterprise Gateway，官方卡清掉网关回到 Google 登录           | `~/.gemini/config/config.json` 顶层的 `gateway`、`models`、`caCertPath`    |
 | 模型选择   | 第三方卡填模型 ID（可点「获取模型列表」问接口）；官方卡填 `agy models` 的显示名 | 行的 `gateway.models` / `gateway.defaultModel`；官方卡 `config.model.name` |
-| Token 信息 | 输入、输出、缓存读写；会话消息元数据和统一用量面板             | `brain/<id>/.system_generated/logs/transcript_full.jsonl` |
-| MCP        | 导入、编辑、独立启用/禁用、删除、重新同步                      | `~/.gemini/config/mcp_config.json`                        |
-| Skills     | 扫描导入、安装、启用/禁用、更新、迁移存储、卸载                | `~/.gemini/config/skills/<name>/`                         |
-| 会话       | 列表、摘要、工作目录、消息预览、Token、恢复命令                | 只读 SQLite 索引和 JSONL 日志                             |
+| Token 信息 | 输入、输出、缓存读写；会话消息元数据和统一用量面板                              | `brain/<id>/.system_generated/logs/transcript_full.jsonl`                  |
+| MCP        | 导入、编辑、独立启用/禁用、删除、重新同步                                       | `~/.gemini/config/mcp_config.json`                                         |
+| Skills     | 扫描导入、安装、启用/禁用、更新、迁移存储、卸载                                 | `~/.gemini/config/skills/<name>/`                                          |
+| 会话       | 列表、摘要、工作目录、消息预览、Token、恢复命令                                 | 只读 SQLite 索引和 JSONL 日志                                              |
 
 本机 CLI 自带文档明确全局定制目录为 `~/.gemini/config/`。公开迁移文档存在不同历史路径，因此本次以安装版本的内置文档和隔离 HOME 实测为准。参考：[官方 MCP 说明](https://www.agy.dev/docs/cli/mcp)、[官方迁移说明](https://www.antigravity.google/docs/cli/gcli-migration/)。MCP 与 Skills 的全局目录可能被同机其他 Antigravity 产品共享，CCS 页面显示实际写入路径。
 
@@ -28,7 +28,10 @@ agy（CLI 和 Antigravity 桌面版）启动时读 `~/.gemini/config/config.json
     "wireProtocol": "genai",
     "customHeaders": { "x-goog-api-key": "your-key" }
   },
-  "models": { "defaultModelId": "gemini-3.8-flash", "list": [{ "modelId": "gemini-3.8-flash" }] },
+  "models": {
+    "defaultModelId": "gemini-3.8-flash",
+    "list": [{ "modelId": "gemini-3.8-flash" }]
+  },
   "caCertPath": "/path/to/ca.pem"
 }
 ```
@@ -108,7 +111,7 @@ cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 pnpm build:renderer
 ```
 
-此次不增加 agy 本地代理、故障转移或 Stack 模式；这些能力要求单独适配数据平面，不能仅通过复用 Gemini UI 宣称可用。
+已加入本地路由、故障转移和聚合模式，设计与适用范围见[路由模式和聚合模式](agy-route-stack-design-zh.md)。
 
 ## 原生联网复核与回归
 
@@ -147,7 +150,6 @@ ccswitch://v1/import?resource=provider&app=agy&name=Antigravity&endpoint=https%3
 ```
 
 深链接供应商沿用现有 API Key 导入规则，需要密钥和端点；不通过链接导入或接管 OAuth 登录。会话预览、Token 统计和会话恢复不是导入资源，没有新增对应 `resource` 类型。
-
 
 ### 官方卡与第三方卡
 

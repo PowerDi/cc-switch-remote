@@ -22,14 +22,21 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useUpdateModelPricing } from "@/lib/query/usage";
+import { modelInfoDevQueryOptions } from "@/lib/modelInfoDev";
 import { modelsDevQueryOptions } from "@/lib/modelsDev";
 import { LOCAL_MANAGEMENT_TARGET } from "@/lib/managementTarget";
 import type { ManagementTarget } from "@/lib/api/remote";
+import { resolveEntryPricing } from "@/lib/modelsDevAutoSync";
 import {
+  flattenModelInfoModels,
   flattenModels,
-  formatPrice,
+  formatPriceLabel,
   type ModelsDevEntry,
 } from "@/lib/modelsDevPricing";
+import {
+  DEFAULT_MODEL_CATALOG_SOURCE,
+  type ModelCatalogSource,
+} from "@/types/usage";
 import { isTextEditableTarget } from "@/utils/domUtils";
 
 // 全量约 5000 条：默认只展示最新发布的一批，搜索时才做全量匹配
@@ -38,6 +45,7 @@ const MAX_VISIBLE_ROWS = 200;
 
 interface ModelsDevPickerDialogProps {
   open: boolean;
+  source?: ModelCatalogSource;
   onClose: () => void;
   /** 导入成功后调用（此时定价列表已刷新） */
   onImported: () => void;
@@ -46,6 +54,7 @@ interface ModelsDevPickerDialogProps {
 
 export function ModelsDevPickerDialog({
   open,
+  source = DEFAULT_MODEL_CATALOG_SOURCE,
   onClose,
   onImported,
   target = LOCAL_MANAGEMENT_TARGET,
@@ -57,22 +66,44 @@ export function ModelsDevPickerDialog({
   const [providerFilter, setProviderFilter] = useState("all");
   const [selected, setSelected] = useState<ModelsDevEntry | null>(null);
 
-  // 每次打开时重置选择与过滤条件
+  // 每次打开或切换数据源时重置选择与过滤条件
   useEffect(() => {
     if (open) {
       setSearch("");
       setProviderFilter("all");
       setSelected(null);
     }
-  }, [open]);
+  }, [open, source]);
 
-  const { data, isLoading, error, refetch } = useQuery({
+  const modelsDevQuery = useQuery({
     ...modelsDevQueryOptions,
-    enabled: open,
+    enabled: open && source === "models.dev",
     retry: 1,
   });
+  const modelInfoDevQuery = useQuery({
+    ...modelInfoDevQueryOptions,
+    enabled: open && source === "modelinfo.dev",
+    retry: 1,
+  });
+  const isLoading =
+    source === "modelinfo.dev"
+      ? modelInfoDevQuery.isLoading
+      : modelsDevQuery.isLoading;
+  const error =
+    source === "modelinfo.dev" ? modelInfoDevQuery.error : modelsDevQuery.error;
+  const refetch =
+    source === "modelinfo.dev"
+      ? modelInfoDevQuery.refetch
+      : modelsDevQuery.refetch;
 
-  const entries = useMemo(() => (data ? flattenModels(data) : []), [data]);
+  const entries = useMemo(() => {
+    if (source === "modelinfo.dev") {
+      return modelInfoDevQuery.data
+        ? flattenModelInfoModels(modelInfoDevQuery.data)
+        : [];
+    }
+    return modelsDevQuery.data ? flattenModels(modelsDevQuery.data) : [];
+  }, [modelInfoDevQuery.data, modelsDevQuery.data, source]);
 
   const providers = useMemo(() => {
     const map = new Map<string, string>();
@@ -118,13 +149,14 @@ export function ModelsDevPickerDialog({
     if (!selected) return;
 
     try {
+      const [pricing] = await resolveEntryPricing([selected], target);
       await updatePricing.mutateAsync({
-        modelId: selected.normalizedId,
-        displayName: selected.modelName,
-        inputCost: formatPrice(selected.input),
-        outputCost: formatPrice(selected.output),
-        cacheReadCost: formatPrice(selected.cacheRead),
-        cacheCreationCost: formatPrice(selected.cacheWrite),
+        modelId: pricing.modelId,
+        displayName: pricing.displayName,
+        inputCost: pricing.inputCostPerMillion,
+        outputCost: pricing.outputCostPerMillion,
+        cacheReadCost: pricing.cacheReadCostPerMillion,
+        cacheCreationCost: pricing.cacheCreationCostPerMillion,
       });
 
       toast.success(
@@ -172,7 +204,10 @@ export function ModelsDevPickerDialog({
       >
         <DialogHeader>
           <DialogTitle>
-            {t("usage.modelsDevPickerTitle", "从 models.dev 导入定价")}
+            {t("usage.modelsDevPickerTitle", {
+              source,
+              defaultValue: `从 ${source} 导入定价`,
+            })}
           </DialogTitle>
           <DialogDescription>
             {t(
@@ -190,9 +225,10 @@ export function ModelsDevPickerDialog({
           ) : error ? (
             <Notice
               tone="danger"
-              title={`${t("usage.modelsDevLoadError", "加载 models.dev 数据失败")}: ${
-                error instanceof Error ? error.message : String(error)
-              }`}
+              title={`${t("usage.modelsDevLoadError", {
+                source,
+                defaultValue: `加载 ${source} 数据失败`,
+              })}: ${error instanceof Error ? error.message : String(error)}`}
               actions={
                 <Button
                   variant="neutral"
@@ -210,7 +246,10 @@ export function ModelsDevPickerDialog({
                   value={providerFilter}
                   onValueChange={setProviderFilter}
                 >
-                  <SelectTrigger className="w-48 shrink-0">
+                  <SelectTrigger
+                    className="w-48 shrink-0"
+                    aria-label={t("usage.providerFilter.title")}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="z-[120] max-h-[min(24rem,var(--radix-select-content-available-height))]">
@@ -292,7 +331,7 @@ export function ModelsDevPickerDialog({
                                 {column.label}
                               </div>
                               <div className="font-mono text-caption">
-                                ${formatPrice(column.value)}
+                                {formatPriceLabel(column.value)}
                               </div>
                             </div>
                           ))}

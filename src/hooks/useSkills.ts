@@ -21,14 +21,16 @@ import {
   type SkillsShSearchResult,
 } from "@/lib/api/skills";
 import type { AppId } from "@/lib/api/types";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import type { ManagementTarget } from "@/lib/api/remote";
+import { useTargetCapability } from "@/hooks/useTargetCapability";
 import {
   mergeImportedSkills,
   replaceRepoDiscovery,
   skillRepoConfigKey,
 } from "@/hooks/useSkills.helpers";
 import { readLocalCache, writeLocalCache } from "@/lib/localCache";
+import { subscribeWindowFocus } from "@/lib/windowActivity";
 import { runSequentialBulkAction } from "@/lib/utils/sequentialBulkAction";
 import {
   useLatestTarget,
@@ -356,6 +358,66 @@ export function useUninstallSkill(target: ManagementTarget = LOCAL_TARGET) {
       Promise.all([
         queryClient.invalidateQueries({
           queryKey: ["skills", "backups", targetKey],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["skills", "unmanaged", targetKey],
+        }),
+      ]),
+  });
+}
+
+/**
+ * 主副本已经不在的 Skill（ID）。key 挂在 installed 下面：安装、恢复、导入等让列表失效时，
+ * 这里跟着重查。Query 自带的回焦刷新只在窗口隐藏过才触发，所以另外订阅窗口焦点：
+ * 在文件管理器里删完文件切回来就能看到。
+ */
+export function useMissingSkills(target: ManagementTarget = LOCAL_TARGET) {
+  const queryClient = useQueryClient();
+  const targetKey = getTargetKey(target);
+  const targetRef = useLatestTarget(target);
+  const supported = useTargetCapability(target, "skills-missing");
+  const queryKey = ["skills", "installed", targetKey, "missing"] as const;
+  useEffect(
+    () =>
+      subscribeWindowFocus(() => {
+        if (!supported) return;
+        void queryClient.invalidateQueries({ queryKey });
+      }),
+    [queryClient, queryKey[2], supported],
+  );
+  useTargetQueryIdentityReset("skills", target, targetKey);
+  return useQuery({
+    queryKey,
+    queryFn: () => skillsApi.getMissing(targetRef.current),
+    enabled: supported,
+  });
+}
+
+export function useRemoveMissingSkills(
+  target: ManagementTarget = LOCAL_TARGET,
+) {
+  const queryClient = useQueryClient();
+  const targetKey = getTargetKey(target);
+  return useMutation({
+    mutationFn: (ids: string[]) => skillsApi.removeMissing(ids, target),
+    onSuccess: (removed) => {
+      // 检查更新会把缺文件的也列为可更新；不清掉的话，重新安装后会显示假的更新
+      queryClient.setQueryData<SkillUpdateCheckResult>(
+        ["skills", "updates", targetKey],
+        (oldData) =>
+          oldData && {
+            ...oldData,
+            updates: oldData.updates.filter(
+              (update) => !removed.includes(update.id),
+            ),
+          },
+      );
+    },
+    // 中途失败也可能已经移除了一部分；应用目录里留下的副本会变成「未管理」
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["skills", "installed", targetKey],
         }),
         queryClient.invalidateQueries({
           queryKey: ["skills", "unmanaged", targetKey],
@@ -752,12 +814,51 @@ export function useCheckSkillUpdates(target: ManagementTarget = LOCAL_TARGET) {
   const targetRef = useLatestTarget(target);
   const query = useQuery({
     queryKey: ["skills", "updates", targetKey],
-    queryFn: () => skillsApi.checkUpdates(targetRef.current),
+    queryFn: () => skillsApi.checkUpdates(undefined, targetRef.current),
     enabled: false,
     staleTime: 5 * 60 * 1000,
   });
   useTargetQueryIdentityReset("skills", target, targetKey);
   return query;
+}
+
+export function useCheckSelectedSkillUpdates(
+  target: ManagementTarget = LOCAL_TARGET,
+) {
+  const queryClient = useQueryClient();
+  const targetKey = getTargetKey(target);
+  const supported = useTargetCapability(target, "skills-selected-update");
+  const updatesKey = ["skills", "updates", targetKey];
+  const mutation = useMutation({
+    mutationFn: (ids: string[]) => skillsApi.checkUpdates(ids, target),
+    onSuccess: (checked, ids) => {
+      const checkedRepos = new Set(
+        queryClient
+          .getQueryData<InstalledSkill[]>(["skills", "installed", targetKey])
+          ?.filter(({ id }) => ids.includes(id))
+          .map(({ repoOwner, repoName }) => `${repoOwner}/${repoName}`),
+      );
+      queryClient.setQueryData<SkillUpdateCheckResult>(
+        updatesKey,
+        (known) => ({
+          updates: [
+            ...(known?.updates ?? []).filter(({ id }) => !ids.includes(id)),
+            ...checked.updates,
+          ],
+          failures: [
+            ...(known?.failures ?? []).filter(
+              ({ owner, name }) => !checkedRepos.has(`${owner}/${name}`),
+            ),
+            ...checked.failures,
+          ],
+        }),
+        {
+          updatedAt: queryClient.getQueryState(updatesKey)?.dataUpdatedAt ?? 0,
+        },
+      );
+    },
+  });
+  return { ...mutation, supported };
 }
 
 /**
@@ -789,10 +890,18 @@ export function useUpdateSkill(target: ManagementTarget = LOCAL_TARGET) {
         },
       );
     },
+    // Updating creates an uninstall-style backup before replacing SSOT files;
+    // refresh even when replacement or persistence fails later.
+    // 更新会重新下载文件，原来缺文件的不再缺。
     onSettled: () =>
-      queryClient.invalidateQueries({
-        queryKey: ["skills", "backups", targetKey],
-      }),
+      Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["skills", "backups", targetKey],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["skills", "installed", targetKey, "missing"],
+        }),
+      ]),
   });
 }
 
@@ -800,27 +909,17 @@ export function useUpdateSkill(target: ManagementTarget = LOCAL_TARGET) {
 
 /**
  * 搜索 skills.sh 公共目录
- * 使用 300ms staleTime 和 keepPreviousData 实现平滑搜索体验
+ * 同一查询 5 分钟内直接复用缓存，换查询时先保留上一次结果直到新结果返回
  */
 export function useSearchSkillsSh(
   query: string,
   limit: number,
-  offset: number,
   target: ManagementTarget = LOCAL_TARGET,
 ) {
   const local = target.type === "local";
   return useQuery({
-    queryKey: [
-      "skills",
-      "skillssh",
-      getTargetKey(target),
-      query,
-      limit,
-      offset,
-    ],
-    queryFn: local
-      ? () => skillsApi.searchSkillsSh(query, limit, offset)
-      : skipToken,
+    queryKey: ["skills", "skillssh", getTargetKey(target), query, limit],
+    queryFn: local ? () => skillsApi.searchSkillsSh(query, limit) : skipToken,
     enabled: local && query.length >= 2,
     staleTime: 5 * 60 * 1000,
     placeholderData: local ? keepPreviousData : undefined,

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=CC Switch Remote
-Comment=All-in-One Assistant for Claude Code, Codex & Gemini CLI
+Comment=All-in-One Assistant for Claude Code, Codex, Gemini CLI & more AI coding tools
 Exec=cc-switch-remote
 Icon=com.ccswitch.remote
 Terminal=false

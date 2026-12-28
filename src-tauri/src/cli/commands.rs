@@ -2275,6 +2275,9 @@ pub fn run_tool_lifecycle_action(tools_json: &str, action: &str) -> Result<(), S
         action.to_string(),
         None,
         None,
+        None,
+        None,
+        None,
     ))?;
 
     if action == "install" {
@@ -2293,7 +2296,9 @@ pub fn probe_tool_installations(
         serde_json::from_str(tools_json).map_err(|e| e.to_string())?
     };
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
-    runtime.block_on(crate::tool_environment::probe_tool_installations(tools))
+    runtime.block_on(crate::tool_environment::probe_tool_installations(
+        tools, None, None, None,
+    ))
 }
 
 pub fn list_tool_installations(
@@ -2504,6 +2509,7 @@ pub fn add_provider(app: AppType, provider_json: &str, add_to_live: bool) -> Res
     }
     if app == AppType::Agy && add_to_live {
         return crate::services::provider::agy_direct::save_config(&state, None, provider, None)
+            .map(|_| true)
             .map_err(|e| e.to_string());
     }
     ProviderService::add(&state, app, provider, add_to_live).map_err(|e| e.to_string())
@@ -2536,6 +2542,7 @@ pub fn update_provider(
     check_config_edit(&app, existing_provider.as_ref(), &provider)?;
     if app == AppType::Agy && original_id.is_none_or(|id| id == provider.id) {
         return crate::services::provider::agy_direct::save_config(&state, None, provider, None)
+            .map(|_| true)
             .map_err(|e| e.to_string());
     }
     ProviderService::update(&state, app, original_id, provider).map_err(|e| e.to_string())
@@ -2678,6 +2685,7 @@ pub fn add_provider_from_editor(
             provider,
             Some(editor),
         )
+        .map(|_| true)
         .map_err(|e| e.to_string());
     }
     ProviderService::add_from_editor(&state, app, provider, add_to_live, Some(editor))
@@ -2714,6 +2722,7 @@ pub fn update_provider_from_editor(
             provider,
             Some(editor),
         )
+        .map(|_| true)
         .map_err(|e| e.to_string());
     }
     ProviderService::update_from_editor(&state, app, original_id, provider, Some(editor))
@@ -3014,9 +3023,27 @@ pub fn usage_models_dev_record(result_json: &str) -> Result<(), String> {
     let db = Database::init().map_err(|e| e.to_string())?;
     crate::services::model_pricing::record_models_dev_sync_result(
         &db,
-        result.synced_at,
-        result.error,
+        crate::services::model_pricing::get_models_dev_sync_state(&db)
+            .map_err(|e| e.to_string())?
+            .config
+            .source,
+        true,
+        match (result.synced_at, result.error) {
+            (Some(synced_at), None) => {
+                crate::services::model_pricing::ModelsDevSyncResult::Success {
+                    synced_at,
+                    entries: Vec::new(),
+                }
+            }
+            (_, Some(error)) => {
+                crate::services::model_pricing::ModelsDevSyncResult::Failure { error }
+            }
+            (None, None) => crate::services::model_pricing::ModelsDevSyncResult::Failure {
+                error: "No sync timestamp returned".to_string(),
+            },
+        },
     )
+    .map(|_| ())
     .map_err(|e| e.to_string())
 }
 
@@ -3851,11 +3878,28 @@ pub fn discover_available_skills() -> Result<SkillDiscoveryResult, String> {
         .map_err(|e| e.to_string())
 }
 
+/// 只列出主副本已经不在的 Skill 记录。
+pub fn list_missing_skills() -> Result<Vec<String>, String> {
+    let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
+    SkillService::list_missing(&db).map_err(|e| e.to_string())
+}
+
+/// 只移除主副本已经不在的 Skill 记录，返回实际移除的 ID。
+pub fn remove_missing_skills(ids_json: &str) -> Result<Vec<String>, String> {
+    let ids: Vec<String> = serde_json::from_str(ids_json).map_err(|e| e.to_string())?;
+    let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
+    SkillService::remove_missing(&db, &ids).map_err(|e| e.to_string())
+}
+
 /// 同上：与 desktop 的 `check_skill_updates` 共用 `check_updates_report`。
-pub fn check_skill_updates() -> Result<SkillUpdateCheckResult, String> {
+pub fn check_skill_updates(ids_json: Option<&str>) -> Result<SkillUpdateCheckResult, String> {
+    let ids = ids_json
+        .map(|raw| serde_json::from_str::<Vec<String>>(raw).map_err(|e| e.to_string()))
+        .transpose()?;
     let db = Arc::new(Database::init().map_err(|e| e.to_string())?);
     let service = SkillService::new();
-    crate::runtime::block_on(service.check_updates_report(&db)).map_err(|e| e.to_string())
+    crate::runtime::block_on(service.check_updates_report(&db, ids.as_deref()))
+        .map_err(|e| e.to_string())
 }
 
 pub fn update_skill(id: &str) -> Result<InstalledSkill, String> {

@@ -29,8 +29,8 @@ API サービス（中継サービス、集約プラットフォーム、自前�
 ## まず要点
 
 1. **リンクはユーザーごとに生成します**。プロバイダーのインポートでは API Key が必須で、Key のないリンクはインポートに失敗します。そのため「ワンクリックインポート」ボタンはユーザーがログインした後のコンソールに置き、バックエンドがそのユーザー自身の Key でリンクを組み立てるようにしてください。公開ページには置かないでください。ボタンの作り方は「リンクをボタンに載せる」を参照してください。
-2. **`apiFormat` で API の形式を宣言します**。値は `anthropic`、`openai_chat`、`openai_responses`、`gemini_native` のいずれかで、アプリごとの対応状況は後述します。省略するとアプリのデフォルト形式になります。Claude Code は Anthropic Messages、Codex と Grok Build は OpenAI Responses、OpenCode / OpenClaw / Hermes / Pi は OpenAI Chat Completions です。
-3. **モデル名は必要なときだけ書きます**。中継サービスが純正の Claude モデルを提供している場合、Claude Code のモデルはすべて空欄にしてください。Claude Code は内蔵のモデル一覧を使います。DeepSeek や Kimi のようなネイティブでないモデルの場合にだけ、`model`、`haikuModel`、`sonnetModel`、`opusModel`、`fableModel` を書きます。OpenCode、OpenClaw、Hermes のモデル一覧は `model` から作られるため、書かないと選べるモデルがありません。Pi では必須です。
+2. **`apiFormat` で API の形式を宣言します**。値は `anthropic`、`openai_chat`、`openai_responses`、`gemini_native` のいずれかで、アプリごとの対応状況は後述します。省略するとアプリのデフォルト形式になります。Claude Code は Anthropic Messages、Codex と Grok Build は OpenAI Responses、Claude Desktop も Anthropic Messages、Gemini CLI と Antigravity CLI は Gemini ネイティブ API、その他のアプリ（OpenCode、Pi など）は OpenAI Chat Completions です。
+3. **モデル名は必要なときだけ書きます**。中継サービスが純正の Claude モデルを提供している場合、Claude Code のモデルはすべて空欄にしてください。Claude Code は内蔵のモデル一覧を使います。DeepSeek や Kimi のようなネイティブでないモデルの場合にだけ、`model`、`haikuModel`、`sonnetModel`、`opusModel`、`fableModel` を書きます。OpenCode、OpenClaw、Hermes のモデル一覧は `model` から作られるため、書かないと選べるモデルがありません。Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、WorkBuddy、ZCode では必須です。
 4. **ユーザーに残高を見せたいなら、使用量クエリスクリプトを付けます**。v4.0.10 以降は `usageScript` を付けるだけでデフォルトで有効になります。旧バージョンとも互換にしたい場合は、あわせて `usageEnabled=true` を書いてください。スクリプトがリクエストできるのは、プロバイダーのエンドポイントと同一オリジンの HTTPS API だけです。詳しくは後述します。
 5. **「インポート後すぐに切り替えるか」はユーザーが決めます**。確認ダイアログにそのスイッチがあり、リンクの `enabled` はスイッチの初期値にすぎません。通常は書かなくて構いません。
 6. **Base64 のパラメーターはさらに URL エスケープします**。リンクは `URLSearchParams` などの同等の関数で組み立て、文字列を手で連結しないでください。
@@ -62,8 +62,8 @@ ccswitch://v1/import?resource=<種類>&<パラメーター>...
 2. CC Switch がインポート確認ダイアログを開き、リンクの内容をすべて表示します。エンドポイント、マスクされた Key、モデル、同梱された設定の原文、使用量クエリスクリプトの全文です。疑わしい内容は黄色で強調して警告します。たとえばローカルや社内ネットワークを指すアドレス、プロセスの読み込み動作を変えられる環境変数（`NODE_OPTIONS`、`LD_PRELOAD` など）、シェルでコマンド全体を実行する MCP などです。
 3. ユーザーが「インポート」を押すと、次のようになります。
    - **プロバイダー**：対応するアプリのプロバイダー一覧に追加されます。確認ダイアログの下部にスイッチが 1 つあり、初期値はリンクの `enabled` から取られ、ユーザーが変更できます。
-     - Claude Code、Codex、Gemini CLI、Antigravity CLI、Grok Build：スイッチは「インポート後にこのプロバイダーへ切り替える」で、デフォルトはオフです。オンにすると、確認ダイアログに「クライアントのリクエストは上記のエンドポイントに送られます」という注意が表示されます。
-     - OpenCode、OpenClaw、Hermes、Pi：これらのアプリは複数のプロバイダーを同時に置けるため、スイッチは「インポート後に <アプリ名> の設定へ追加する」（Pi では「インポート後に Pi で有効にする」）で、デフォルトはオンです。オフにすると CC Switch の一覧に保存されるだけになります。
+     - Claude Code、Claude Desktop、Codex、Gemini CLI、Antigravity CLI、Grok Build：スイッチは「インポート後にこのプロバイダーへ切り替える」で、デフォルトはオフです。オンにすると、確認ダイアログに「クライアントのリクエストは上記のエンドポイントに送られます」という注意が表示されます。
+     - OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、WorkBuddy、ZCode：これらのアプリは複数のプロバイダーを同時に置けるため、スイッチは「インポート後に <アプリ名> の設定へ追加する」（Pi では「インポート後に Pi で有効にする」）で、デフォルトはオンです。オフにすると CC Switch の一覧に保存されるだけになります。
    - **MCP**：`apps` に挙げた各アプリの設定ファイルにすぐ書き込まれます。
    - **プロンプト**：プロンプト一覧に追加されます。確認ダイアログに「インポート後に有効にする」スイッチがあり、初期値はリンクの `enabled` から取られます。オンにすると、そのアプリの現在のプロンプトファイルが置き換えられ、それまで有効だったプロンプトは無効になります。
    - **Skill**：追加されるのは Skill リポジトリです。ユーザーはさらに「Skills」ページで、どの Skill をインストールするかを選ぶ必要があります。
@@ -83,48 +83,55 @@ ccswitch://v1/import?resource=<種類>&<パラメーター>...
 ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=https%3A%2F%2Fapi.example.com&apiKey=sk-xxxx
 ```
 
-必須なのは `app`、`name`、それにエンドポイントと Key だけです（エンドポイントと Key は URL パラメーターに書いても、同梱する `config` に書いても構いません）。Pi ではこれに加えて `model` が必須です。
+必須なのは `app`、`name`、それにエンドポイントと Key だけです（エンドポイントと Key は URL パラメーターに書いても、同梱する `config` に書いても構いません）。Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、WorkBuddy、ZCode ではこれに加えて `model` が必須です。GitHub Copilot CLI では、Key の代わりに `config` の `bearerToken` も使えます。
 
 ### 対応アプリ
 
-| `app` | アプリ | デフォルト形式 | 指定できる `apiFormat` | `config` に含められるもの |
-|-------|------|---------|--------------------|-------------------|
-| `claude` | Claude Code | `anthropic` | 4 種類すべて | `{"env": {...}}`。`env` 内の変数はすべて保持 |
-| `claude-desktop` | Claude Desktop | `anthropic` | 4 種類すべて | Claude Code と同じ |
-| `codex` | Codex | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | `config.toml` の全体または一部。後述 |
-| `gemini` | Gemini CLI | `gemini_native` | `gemini_native` のみ | `GEMINI_API_KEY`、`GOOGLE_GEMINI_BASE_URL`、`GEMINI_MODEL` の 3 キー。ほかは無視 |
-| `agy` | Antigravity CLI | `gemini_native` | `gemini_native`、`openai_chat`（エンドポイント必須） | Gemini のフラットな環境キー、または `{env, config:{model:{name}}}`。URL パラメーターが優先され、モデルは `GEMINI_MODEL` より `config.model.name` が優先。`gateway` のモデル一覧も受け取る（下の「Antigravity：モデル一覧と思考レベルを同梱する」を参照）。ほかのネイティブ設定は無視 |
-| `grokbuild` | Grok Build | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | `[model."<名前>"]` テーブル 1 つ。後述 |
-| `opencode` | OpenCode | `openai_chat` | 4 種類すべて | エンドポイントと Key のみ取得 |
-| `openclaw` | OpenClaw | `openai_chat` | 4 種類すべて | エンドポイントと Key のみ取得 |
-| `hermes` | Hermes | `openai_chat` | `openai_chat`、`openai_responses`、`anthropic` | エンドポイントと Key のみ取得 |
-| `pi` | Pi | `openai_chat` | 4 種類すべて | エンドポイントと Key のみ取得 |
+| `app`            | アプリ             | デフォルト形式     | 指定できる `apiFormat`                                          | `config` に含められるもの                                                                                                                                                                                                                                                            |
+| ---------------- | ------------------ | ------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `claude`         | Claude Code        | `anthropic`        | 4 種類すべて                                                    | `{"env": {...}}`。`env` 内の変数はすべて保持                                                                                                                                                                                                                                         |
+| `claude-desktop` | Claude Desktop     | `anthropic`        | 4 種類すべて                                                    | Claude Code と同じ                                                                                                                                                                                                                                                                   |
+| `codex`          | Codex              | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic`、`gemini_native` | `config.toml` の全体または一部。後述                                                                                                                                                                                                                                                 |
+| `gemini`         | Gemini CLI         | `gemini_native`    | `gemini_native` のみ                                            | `GEMINI_API_KEY`、`GOOGLE_GEMINI_BASE_URL`、`GEMINI_MODEL` の 3 キー。ほかは無視                                                                                                                                                                                                     |
+| `agy`            | Antigravity CLI    | `gemini_native`    | `gemini_native`、`openai_chat`（エンドポイント必須）            | Gemini のフラットな環境キー、または `{env, config:{model:{name}}}`。URL パラメーターが優先され、モデルは `GEMINI_MODEL` より `config.model.name` が優先。`gateway` のモデル一覧も受け取る（下の「Antigravity：モデル一覧と思考レベルを同梱する」を参照）。ほかのネイティブ設定は無視 |
+| `grokbuild`      | Grok Build         | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic`、`gemini_native` | `[model."<名前>"]` テーブル 1 つ。後述                                                                                                                                                                                                                                               |
+| `opencode`       | OpenCode           | `openai_chat`      | 4 種類すべて                                                    | エンドポイントと Key のみ取得                                                                                                                                                                                                                                                        |
+| `openclaw`       | OpenClaw           | `openai_chat`      | 4 種類すべて                                                    | エンドポイントと Key のみ取得                                                                                                                                                                                                                                                        |
+| `hermes`         | Hermes             | `openai_chat`      | `openai_chat`、`openai_responses`、`anthropic`                  | エンドポイントと Key のみ取得                                                                                                                                                                                                                                                        |
+| `pi`             | Pi                 | `openai_chat`      | 4 種類すべて                                                    | エンドポイントと Key のみ取得                                                                                                                                                                                                                                                        |
+| `mcode`          | MiniMax Code       | `openai_chat`      | `anthropic`、`openai_chat`、`openai_responses`                  | エンドポイントと Key のみ取得                                                                                                                                                                                                                                                        |
+| `kimi`           | Kimi Code          | `openai_chat`      | 4 種類すべて                                                    | エンドポイントと Key のみ取得                                                                                                                                                                                                                                                        |
+| `dsh`            | DeepSeek Harness   | `openai_chat`      | `anthropic`、`openai_chat`、`openai_responses`                  | エンドポイントと Key のみ取得                                                                                                                                                                                                                                                        |
+| `omp`            | Oh My Pi           | `openai_chat`      | 4 種類すべて                                                    | エンドポイントと Key のみ取得                                                                                                                                                                                                                                                        |
+| `copilot`        | GitHub Copilot CLI | `openai_chat`      | `anthropic`、`openai_chat`、`openai_responses`                  | `providers.json` の形 `{"provider": {"baseUrl", "apiKey" または "bearerToken"}, "models": [{"id"}]}`。`models` の先頭が既定モデル                                                                                                                                                    |
+| `workbuddy`      | WorkBuddy          | `openai_chat`      | `openai_chat` のみ                                              | エンドポイントと Key のみ取得                                                                                                                                                                                                                                                        |
+| `zcode`          | ZCode              | `openai_chat`      | `anthropic`、`openai_chat`、`openai_responses`                  | エンドポイントと Key のみ取得（v4.0.55 以降。それより古いバージョンは `config` 付きのリンクを拒否）                                                                                                                                                                                  |
 
 `apiFormat` が反映される場所はアプリによって異なります。
 
 - **Claude Code、Codex、Grok Build**：この 3 つのクライアントは自分のネイティブ形式しか話しません（Claude Code は Anthropic、残りの 2 つは Responses）。ネイティブでない形式を書くと、インポートされたカードに「ルーティングが必要」マークが付き、ユーザーが切り替えるときにはローカルルーティングを有効にして、CC Switch にリクエスト形式を変換させる必要があります。
-- **Claude Desktop**：Desktop は `claude-sonnet-*`、`claude-opus-*`、`claude-haiku-*`、`claude-fable-*` のようなモデル名しか受け付けません。Anthropic 形式でモデル名がすべてこの形（またはモデル未指定）の場合は直接接続カードとしてインポートされ、指定したモデルはすべて Desktop のモデルメニューに入ります。それ以外のモデル名や Anthropic 以外の形式を含む場合はモデルマッピングカードになり、ローカルルーティング経由で転送されます。Sonnet、Opus、Haiku、Fable の 4 段階はそれぞれ `sonnetModel`、`opusModel`、`haikuModel`、`fableModel` を使い、指定のない段階は `model`（`model` がない場合は最初に指定された段階のモデル）を使います。
-- **OpenCode、OpenClaw、Hermes、Pi**：これらのクライアントは自身で複数の形式に対応しているため、CC Switch は `apiFormat` を各クライアントの設定のプロトコル欄（OpenCode の `npm`、OpenClaw / Pi の `api`、Hermes の `api_mode`）に換算します。クライアントはその形式で直接あなたの API にリクエストし、ローカルルーティングは経由しません。
+- **Claude Desktop**：Desktop は `claude-sonnet-*`、`claude-opus-*`、`claude-haiku-*`、`claude-fable-*` のようなモデル名しか受け付けません。Anthropic 形式でモデル名がすべてこの形（またはモデル未指定）の場合は直接接続カードとしてインポートされ、指定したモデルはすべて Desktop のモデルメニューに入ります。それ以外のモデル名や Anthropic 以外の形式を含む場合はモデルマッピングカードになり、ローカルルーティング経由で転送されます。Sonnet、Opus、Haiku、Fable の 4 段階はそれぞれ `sonnetModel`、`opusModel`、`haikuModel`、`fableModel` を使い、指定のない段階は `model`（`model` がない場合は最初に指定された段階のモデル）を使います。Anthropic 以外の形式を指定する場合は、モデルを少なくとも 1 つ書く必要があります。書かないとインポートに失敗します。
+- **OpenCode、OpenClaw、Hermes、Pi**：これらのクライアントは自身で複数の形式に対応しているため、CC Switch は `apiFormat` を各クライアントの設定のプロトコル欄（OpenCode の `npm`、OpenClaw / Pi の `api`、Hermes の `api_mode`）に換算します。クライアントはその形式で直接あなたの API にリクエストし、ローカルルーティングは経由しません。MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、ZCode も同様です。WorkBuddy のカスタムモデルは Chat Completions のみです。
 - **Antigravity CLI**：`apiFormat` は Enterprise Gateway のプロトコルを決めます。`gemini_native` は Gemini ネイティブ API、`openai_chat` は Chat Completions で、agy はその形式で直接あなたの API にリクエストします。`model` はゲートウェイのモデル一覧に書き込まれ、agy の既定モデルになります。Gemini 4 のモデルを書くと、思考レベルは自動で入力されます。エンドポイントに `/v1`・`/v1beta` を付けても付けなくても構いません（CC Switch が書き込み時に取り除きます）。
 
-エンドポイントは選んだ形式の慣例に従って書きます。Anthropic 形式は Claude Code では `/v1` を付けず（例：`https://api.example.com`）、OpenAI の 2 形式は通常 `/v1` を付けます。OpenCode、OpenClaw、Hermes、Pi のエンドポイントはそれぞれの SDK の base URL で、パスの組み立て方は統一されていません。同じ Anthropic 形式でも、CC Switch の内蔵プリセットでは OpenCode のエンドポイントに `/v1` が付き、Hermes と Pi には付きません。アプリごとに別々のリンクを生成し、エンドポイントはそのアプリで実際に通ることを確かめた書き方にしてください。
+エンドポイントは選んだ形式の慣例に従って書きます。Anthropic 形式は Claude Code では `/v1` を付けず（例：`https://api.example.com`）、OpenAI の 2 形式は通常 `/v1` を付けます。OpenCode、OpenClaw、Hermes、Pi のエンドポイントはそれぞれの SDK の base URL で、パスの組み立て方は統一されていません。同じ Anthropic 形式でも、CC Switch の内蔵プリセットでは OpenCode のエンドポイントに `/v1` が付き、Hermes と Pi には付きません。アプリごとに別々のリンクを生成し、エンドポイントはそのアプリで実際に通ることを確かめた書き方にしてください。WorkBuddy には完全な Chat Completions の URL（例：`https://api.example.com/v1/chat/completions`）を書いてください。CC Switch はパスを補いません。
 
 ### よく使うパラメーター
 
-| パラメーター | 説明 |
-|------|------|
-| `name` | 表示名。必須 |
-| `endpoint` | API エンドポイント。半角カンマ区切りで複数指定でき、最初が主エンドポイント、残りはエンドポイント候補に追加され、ユーザーが速度テストして切り替えられます |
-| `apiKey` | API Key。URL パラメーターと `config` の両方にある場合は URL パラメーターが優先 |
-| `apiFormat` | API の形式。上の表を参照。省略時はアプリのデフォルト形式 |
-| `model` | デフォルトモデル。Claude Code で純正の Claude モデルを使う場合は空欄。Codex は省略すると `gpt-5-codex`、Grok Build は省略すると `grok-4.5` を使用。Pi は必須 |
-| `haikuModel` / `sonnetModel` / `opusModel` / `fableModel` | Claude Code と Claude Desktop のみ：4 段階のモデルエイリアスに対応する実際のモデル名。ネイティブでないモデルの場合にだけ必要（`fableModel` は v4.0.52 以降。旧バージョンでは無視されます） |
-| `homepage` | 公式サイト。省略時はエンドポイントから推定（`api.` の接頭辞を除く） |
-| `icon` | CC Switch 内蔵アイコンの名前。英小文字・数字と `. _ -` のみ使用でき、それ以外の書き方は捨てられます。知らない名前の場合は名前の頭文字を表示。自社ブランドの内蔵アイコンがなければ書く必要はありません |
-| `iconUrl` | 自社アイコン画像の URL。後述の「自社アイコンを付ける」を参照。ダウンロードに失敗した場合は `icon` に戻ります |
-| `notes` | メモ。プロバイダーカードに表示されます |
-| `enabled` | 確認ダイアログの「インポート後に切り替える / 追加する」スイッチの初期値。ユーザーが変更できます。通常は書かなくて構いません |
-| `config` + `configFormat` | 同梱する設定の原文（Base64）。`configFormat` は `json`（デフォルト）または `toml` |
+| パラメーター                                              | 説明                                                                                                                                                                                                                                                    |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                                                    | 表示名。必須                                                                                                                                                                                                                                            |
+| `endpoint`                                                | API エンドポイント。半角カンマ区切りで複数指定でき、最初が主エンドポイント、残りはエンドポイント候補に追加され、ユーザーが速度テストして切り替えられます                                                                                                |
+| `apiKey`                                                  | API Key。URL パラメーターと `config` の両方にある場合は URL パラメーターが優先                                                                                                                                                                          |
+| `apiFormat`                                               | API の形式。上の表を参照。省略時はアプリのデフォルト形式                                                                                                                                                                                                |
+| `model`                                                   | デフォルトモデル。Claude Code で純正の Claude モデルを使う場合は空欄。Codex は省略すると `gpt-5-codex`、Grok Build は省略すると `grok-4.7` を使用。Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、WorkBuddy、ZCode は必須 |
+| `haikuModel` / `sonnetModel` / `opusModel` / `fableModel` | Claude Code と Claude Desktop のみ：4 段階のモデルエイリアスに対応する実際のモデル名。ネイティブでないモデルの場合にだけ必要（`fableModel` は v4.0.52 以降。旧バージョンでは無視されます）                                                              |
+| `homepage`                                                | 公式サイト。省略時はエンドポイントから推定（`api.` の接頭辞を除く）                                                                                                                                                                                     |
+| `icon`                                                    | CC Switch 内蔵アイコンの名前。英小文字・数字と `. _ -` のみ使用でき、それ以外の書き方は捨てられます。知らない名前の場合は名前の頭文字を表示。自社ブランドの内蔵アイコンがなければ書く必要はありません                                                   |
+| `iconUrl`                                                 | 自社アイコン画像の URL。後述の「自社アイコンを付ける」を参照。ダウンロードに失敗した場合は `icon` に戻ります                                                                                                                                            |
+| `notes`                                                   | メモ。プロバイダーカードに表示されます                                                                                                                                                                                                                  |
+| `enabled`                                                 | 確認ダイアログの「インポート後に切り替える / 追加する」スイッチの初期値。ユーザーが変更できます。通常は書かなくて構いません                                                                                                                             |
+| `config` + `configFormat`                                 | 同梱する設定の原文（Base64）。`configFormat` は `json`（デフォルト）または `toml`                                                                                                                                                                       |
 
 `configUrl`（リモート設定）はまだ実装されておらず、このパラメーターを含むリンクはそのまま拒否されます。
 
@@ -186,7 +193,7 @@ URL と画像は以下の条件を満たす必要があります。1 つでも�
 CC Switch はファイル全体をユーザーの `~/.codex/config.toml` にそのまま持ち込むことはせず、このプロバイダーに属する部分だけを受け取ります。
 
 - **選ばれた `[model_providers.<id>]` テーブル**：`model_provider` が指しているテーブルです。`model_provider` を書かない場合、ファイル内のテーブルは 1 つだけでなければなりません。テーブルからは次のキーを受け取ります：`name`、`base_url`、`wire_api`、`requires_openai_auth`、`experimental_bearer_token`、`model_catalog_url`、`capabilities`、`query_params`、`http_headers`、`request_max_retries`、`stream_max_retries`、`stream_idle_timeout_ms`、`websocket_connect_timeout_ms`、`supports_websockets`、`supports_standalone_web_search`。
-- **トップレベルのモデル関連フィールド**：`model`、`review_model`、`model_reasoning_effort`、`plan_mode_reasoning_effort`、`disable_response_storage`、`web_search`、`model_context_window`、`model_auto_compact_token_limit`、`model_supports_reasoning_summaries`、`model_verbosity`、それに `[agents]` のサブエージェント用モデルと `[memories]` のメモリー用モデル。
+- **トップレベルのモデル関連フィールド**：`model`、`review_model`、`model_reasoning_effort`、`plan_mode_reasoning_effort`、`web_search`、`model_context_window`、`model_auto_compact_token_limit`、`model_supports_reasoning_summaries`、`model_verbosity`、それに `[agents]` のサブエージェント用モデルと `[memories]` のメモリー用モデル。
 
 それ以外は一切受け取りません。`[features]`、`[tools]`、MCP、sandbox、`notify`、ほかのプロバイダーテーブルなどは、ユーザー自身のグローバル設定だからです。
 
@@ -255,10 +262,10 @@ Gemini 4 のモデルを 1 つだけ提供する場合、`config` は不要で�
 }
 ```
 
-| フィールド | 説明 |
-|------|------|
-| `models` | モデル ID の一覧。書くと、agy は一覧のモデルだけを表示し、あなたの API からは一覧を取得しなくなります |
-| `defaultModel` | デフォルトモデル。省略すると一覧の先頭になります。URL パラメーターの `model` が優先されます |
+| フィールド                 | 説明                                                                                                                                                                                                                                               |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `models`                   | モデル ID の一覧。書くと、agy は一覧のモデルだけを表示し、あなたの API からは一覧を取得しなくなります                                                                                                                                              |
+| `defaultModel`             | デフォルトモデル。省略すると一覧の先頭になります。URL パラメーターの `model` が優先されます                                                                                                                                                        |
 | `modelOptions.<モデル ID>` | モデルごとのオプション。すべて省略できます：`displayName`（表示名）、`maxTokens`（コンテキストウィンドウ）、`maxOutputTokens`（出力上限）、`effortVariants`（思考レベル）、`defaultEffort`（デフォルトのレベル）、`supportsImages`（画像を読める） |
 
 - `effortVariants` には `low`、`medium`、`high`、`xhigh`、`max` を書けます。直接接続で切り替えられるのは上の 4 つの Gemini 4 モデルだけで、ほかのモデルにはルーティングモードか集約モードが必要です。
@@ -276,24 +283,25 @@ Gemini 4 のモデルを 1 つだけ提供する場合、`config` は不要で�
 <details>
 <summary>確認ダイアログでエラーが出たときに開き、エラーの原文から原因を調べる</summary>
 
-| 状況 | 確認ダイアログのエラー（英語の原文、抜粋） |
-|------|-------------------------------|
-| Key がない | `API key is required` |
-| エンドポイントがない | `Endpoint is required` |
-| エンドポイントが http / https でない | `Invalid URL scheme for 'endpoint[0]'` |
-| `app` に対応していない値を書いた | `Invalid provider app type` |
-| `apiFormat` の値が正しくない | `Unsupported apiFormat` |
-| そのアプリがこの `apiFormat` に対応していない | `is not supported for app` |
-| Pi でモデルを書いていない | `Pi providers need a model` |
-| OpenCode / OpenClaw / Hermes / Pi の名前、エンドポイント、Key、モデルに、クライアントが展開する書き方が含まれる（下記参照） | `uses syntax that … would expand` |
-| `configUrl` を含む | `'configUrl' is not supported yet` |
-| Base64 をデコードできない | `config 参数 Base64 解码失败`（config パラメーターの Base64 デコードに失敗） |
-| Codex / Grok で `env_key` だけで Key を渡している | `supplies its API key indirectly` |
-| Codex のテーブルに `auth` などがある | `cannot be imported from a link` |
-| Codex のモデル目録の URL がプロバイダーのエンドポイントと同一オリジンでない | `model_catalog_url` |
-| Grok でテーブルが複数あるのに `default` がない | `several [model.*] tables` |
+| 状況                                                                                                                                                 | 確認ダイアログのエラー（英語の原文、抜粋）                                              |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Key がない                                                                                                                                           | `API key is required`                                                                   |
+| エンドポイントがない                                                                                                                                 | `Endpoint is required`                                                                  |
+| エンドポイントが http / https でない                                                                                                                 | `Invalid URL scheme for 'endpoint[0]'`                                                  |
+| `app` に対応していない値を書いた                                                                                                                     | `Invalid provider app type`                                                             |
+| `apiFormat` の値が正しくない                                                                                                                         | `Unsupported apiFormat`                                                                 |
+| そのアプリがこの `apiFormat` に対応していない                                                                                                        | `is not supported for app`                                                              |
+| Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、WorkBuddy、ZCode でモデルを書いていない                                 | `providers need a model`（前に小文字のアプリ名が付く。例：`pi providers need a model`） |
+| v4.0.54 以前で ZCode のリンクに `config` を付けた                                                                                                    | `Invalid app type`                                                                      |
+| 複数のプロバイダーを同時に置けるアプリ（OpenCode、Pi など）の名前、エンドポイント、Key、モデルに、クライアントが展開する書き方が含まれる（下記参照） | `uses syntax that … would expand`                                                       |
+| `configUrl` を含む                                                                                                                                   | `'configUrl' is not supported yet`                                                      |
+| Base64 をデコードできない                                                                                                                            | `config 参数 Base64 解码失败`（config パラメーターの Base64 デコードに失敗）            |
+| Codex / Grok で `env_key` だけで Key を渡している                                                                                                    | `supplies its API key indirectly`                                                       |
+| Codex のテーブルに `auth` などがある                                                                                                                 | `cannot be imported from a link`                                                        |
+| Codex のモデル目録の URL がプロバイダーのエンドポイントと同一オリジンでない                                                                          | `model_catalog_url`                                                                     |
+| Grok でテーブルが複数あるのに `default` がない                                                                                                       | `several [model.*] tables`                                                              |
 
-OpenCode、OpenClaw、Hermes、Pi は、設定を読むときに特定の書き方を展開します。Pi では Key が `!` で始まるとコマンドとして実行され、`$NAME` / `${NAME}` は環境変数に置き換えられます。OpenCode の `{env:…}` は環境変数を、`{file:…}` はローカルのファイルを読みます。OpenClaw と Hermes の `${…}` は環境変数を読みます。リンクからのインポートでは、これらの書き方はすべて拒否されます。あなたの Key とエンドポイントはもともとリテラル値なので、影響はありません。
+OpenCode、OpenClaw、Hermes、Pi は、設定を読むときに特定の書き方を展開します。Pi では Key が `!` で始まるとコマンドとして実行され、`$NAME` / `${NAME}` は環境変数に置き換えられます。OpenCode の `{env:…}` は環境変数を、`{file:…}` はローカルのファイルを読みます。OpenClaw と Hermes の `${…}` は環境変数を読みます。Oh My Pi では、`!` で始まる Key や、すべて大文字の識別子（環境変数名のように見えるもの）もコマンドや変数として扱われます。複数のプロバイダーを同時に置けるその他のアプリ（MiniMax Code、Kimi Code など）も `${…}`、`{env:…}`、`{file:…}` を拒否します。リンクからのインポートでは、これらの書き方はすべて拒否されます。あなたの Key とエンドポイントはもともとリテラル値なので、影響はありません。
 
 </details>
 
@@ -311,41 +319,41 @@ CC Switch のプロバイダーカードには残高やプランの使用量を�
     url: "{{baseUrl}}/user/balance",
     method: "GET",
     headers: {
-      "Authorization": "Bearer {{apiKey}}"
-    }
+      Authorization: "Bearer {{apiKey}}",
+    },
   },
   extractor: function (response) {
     return {
       remaining: response.balance,
-      unit: "USD"
+      unit: "USD",
     };
-  }
-})
+  },
+});
 ```
 
 実行前に、CC Switch はスクリプト中のプレースホルダーを実際の値に置き換えます。
 
-| プレースホルダー | 置き換え後 |
-|--------|--------|
-| `{{apiKey}}` | `usageApiKey`。指定がなければプロバイダーの API Key |
-| `{{baseUrl}}` | `usageBaseUrl`。指定がなければプロバイダーの主エンドポイント（末尾の `/` を除く） |
-| `{{accessToken}}` | `usageAccessToken` |
-| `{{userId}}` | `usageUserId` |
+| プレースホルダー  | 置き換え後                                                                        |
+| ----------------- | --------------------------------------------------------------------------------- |
+| `{{apiKey}}`      | `usageApiKey`。指定がなければプロバイダーの API Key                               |
+| `{{baseUrl}}`     | `usageBaseUrl`。指定がなければプロバイダーの主エンドポイント（末尾の `/` を除く） |
+| `{{accessToken}}` | `usageAccessToken`                                                                |
+| `{{userId}}`      | `usageUserId`                                                                     |
 
 `{{baseUrl}}` はプロバイダーのエンドポイントそのままである点に注意してください。`/v1` が付いていれば、組み立てた結果は `https://api.example.com/v1/user/balance` になります。残高 API が `/v1` の下にない場合は、スクリプトに完全な URL を直接書いて構いません。エンドポイントと同一オリジンでありさえすれば大丈夫です。
 
 `extractor` が受け取るのはパース済みのレスポンス JSON で、オブジェクト 1 つ、またはオブジェクトの配列（プランが複数ある場合）を返します。フィールドはすべて任意です。
 
-| フィールド | 型 | 説明 |
-|------|------|------|
-| `remaining` | 数値 | 残りの額 |
-| `used` | 数値 | 使用済み |
-| `total` | 数値 | 総額 |
-| `unit` | 文字列 | 単位。例：`USD`、`CNY`、`回` |
-| `planName` | 文字列 | プラン名 |
-| `isValid` | 真偽値 | Key が有効かどうか。`false` のときカードに無効と表示 |
-| `invalidMessage` | 文字列 | 無効の理由 |
-| `extra` | 文字列 | 補足説明 |
+| フィールド       | 型     | 説明                                                 |
+| ---------------- | ------ | ---------------------------------------------------- |
+| `remaining`      | 数値   | 残りの額                                             |
+| `used`           | 数値   | 使用済み                                             |
+| `total`          | 数値   | 総額                                                 |
+| `unit`           | 文字列 | 単位。例：`USD`、`CNY`、`回`                         |
+| `planName`       | 文字列 | プラン名                                             |
+| `isValid`        | 真偽値 | Key が有効かどうか。`false` のときカードに無効と表示 |
+| `invalidMessage` | 文字列 | 無効の理由                                           |
+| `extra`          | 文字列 | 補足説明                                             |
 
 ### 実行時の制限
 
@@ -360,12 +368,12 @@ CC Switch のプロバイダーカードには残高やプランの使用量を�
 
 ### 有効になるかどうか
 
-| リンクの書き方 | インポート後 |
-|----------|--------|
-| `usageScript` あり、`usageEnabled` なし | 有効（v4.0.10 以降。それより前のバージョンでは無効） |
-| `usageScript` あり、`usageEnabled=true` | 有効 |
-| `usageScript` あり、`usageEnabled=false` | 無効。ユーザーがアプリ内で手動でオンにできます |
-| スクリプトなし | 無効 |
+| リンクの書き方                           | インポート後                                         |
+| ---------------------------------------- | ---------------------------------------------------- |
+| `usageScript` あり、`usageEnabled` なし  | 有効（v4.0.10 以降。それより前のバージョンでは無効） |
+| `usageScript` あり、`usageEnabled=true`  | 有効                                                 |
+| `usageScript` あり、`usageEnabled=false` | 無効。ユーザーがアプリ内で手動でオンにできます       |
+| スクリプトなし                           | 無効                                                 |
 
 確認ダイアログには、スクリプトの本文全体と「有効 / 無効」の表示が出ます。
 
@@ -381,9 +389,9 @@ CC Switch のプロバイダーカードには残高やプランの使用量を�
     url: "{{baseUrl}}/api/user/self",
     method: "GET",
     headers: {
-      "Authorization": "Bearer {{accessToken}}",
-      "New-Api-User": "{{userId}}"
-    }
+      Authorization: "Bearer {{accessToken}}",
+      "New-Api-User": "{{userId}}",
+    },
   },
   extractor: function (response) {
     if (response.success && response.data) {
@@ -391,12 +399,12 @@ CC Switch のプロバイダーカードには残高やプランの使用量を�
         planName: response.data.group,
         remaining: response.data.quota / 500000,
         used: response.data.used_quota / 500000,
-        unit: "USD"
+        unit: "USD",
       };
     }
     return { isValid: false, invalidMessage: response.message };
-  }
-})
+  },
+});
 ```
 
 `500000` は NewAPI のデフォルトのクォータ換算比率です。変更している場合は自分の値に合わせてください。システムアクセストークンは API Key より権限が大きいので、ユーザー本人がログインした後に生成するリンクにだけ入れてください。
@@ -411,17 +419,18 @@ Sub2API には CC Switch 向けの `GET /v1/usage` API が最初から用意さ�
     url: "{{baseUrl}}".replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1/usage",
     method: "GET",
     headers: {
-      "Authorization": "Bearer {{apiKey}}",
-      "User-Agent": "cc-switch/1.0"
-    }
+      Authorization: "Bearer {{apiKey}}",
+      "User-Agent": "cc-switch/1.0",
+    },
   },
   extractor: function (response) {
     var quota = response.quota || {};
     var result = {
       isValid: response.isValid !== false,
-      unit: response.unit || quota.unit || "USD"
+      unit: response.unit || quota.unit || "USD",
     };
-    if (typeof response.planName === "string") result.planName = response.planName;
+    if (typeof response.planName === "string")
+      result.planName = response.planName;
     if (typeof response.remaining === "number" && response.remaining >= 0) {
       result.remaining = response.remaining;
     }
@@ -436,7 +445,7 @@ Sub2API には CC Switch 向けの `GET /v1/usage` API が最初から用意さ�
     }
     return result;
   },
-})
+});
 ```
 
 - Codex、Grok Build のプロバイダーのエンドポイントには `/v1` が付き、Claude Code のものには付きません。スクリプトは先に末尾の `/v1` を取り除いてから組み立てるので、どのアプリでも共通に使え、`usageBaseUrl` を書く必要はありません。
@@ -454,14 +463,15 @@ Sub2API には CC Switch 向けの `GET /v1/usage` API が最初から用意さ�
 
 **MCP**（`resource=mcp`）
 
-- `apps` は必須で、カンマ区切りです：`claude`、`codex`、`gemini`、`agy`、`grokbuild`、`opencode`、`hermes`、`pi`、`mcode`。`openclaw` は無視されます。
+- `apps` は必須で、カンマ区切りです：`claude`、`codex`、`gemini`、`agy`、`grokbuild`（`grok` でも可）、`opencode`、`hermes`、`pi`、`mcode`、`kimi`、`dsh`、`omp`、`copilot`、`workbuddy`、`codebuddy`、`zcode`、`qoder`。`openclaw` は無視されます。
 - `config` は `{"mcpServers": {"<ID>": {...}}}` を Base64 にしたもので、1 本のリンクに複数のサーバーを含められます。
 - ユーザーがすでに同じ ID のサーバーを持っている場合は、そのサーバーに新しいアプリのチェックが付くだけで、設定内容はリンクで上書きされません。設定を更新したい場合は別の ID にしてください。
 - インポートと同時にクライアントの設定ファイルへ書き込まれます。`enabled` パラメーターは現在効果がありません。
+- ローカルの認証情報や環境変数を読み取るフィールド、コマンドでヘッダーを取得するフィールド（`bearer_token_env_var`、`env_http_headers`、`env_vars`、`headersHelper`、`authProviderType` など）を含むサーバーはインポートに失敗します。URL とヘッダーで環境変数（`${VAR}`、`$VAR`、`%VAR%`）を参照することもできません。
 
 **プロンプト**（`resource=prompt`）
 
-- `app` は `claude`、`codex`、`gemini`、`agy`、`grokbuild`、`opencode`、`pi`、`mcode` のいずれかです。`openclaw`、`hermes` は CC Switch ではワークスペースエディターとメモリー管理が担当しているため、ディープリンクでプロンプトを配布することはお勧めしません。
+- `app` は `claude`、`codex`、`gemini`、`agy`、`grokbuild`、`opencode`、`pi`、`mcode`、`copilot` のいずれかです。`openclaw`、`hermes` は CC Switch ではワークスペースエディターとメモリー管理が担当しているため、ディープリンクでプロンプトを配布することはお勧めしません。
 - `name`、`content`（Base64 にした Markdown）は必須、`description` は任意です。
 - `enabled` は確認ダイアログの「インポート後に有効にする」スイッチの初期値です。有効にすると、この内容でユーザーの現在のプロンプトファイル（`CLAUDE.md` など）が置き換えられるため、通常は書かないでください。
 
@@ -607,11 +617,18 @@ GET ではなく POST を使ってください。GET リクエストはブラウ
 ### フロントエンド：ボタンと案内文
 
 ```html
-<button type="button" onclick="importToCcSwitch('claude')">Claude Code にインポート</button>
-<button type="button" onclick="importToCcSwitch('codex')">Codex にインポート</button>
+<button type="button" onclick="importToCcSwitch('claude')">
+  Claude Code にインポート
+</button>
+<button type="button" onclick="importToCcSwitch('codex')">
+  Codex にインポート
+</button>
 <p class="hint">
-  ブラウザが CC Switch を開くかどうか確認するので、「開く」を選んでください。押しても何も起きない場合は、まだインストールされていない可能性があります。
-  <a href="https://ccswitch.io" target="_blank" rel="noopener">CC Switch をダウンロード</a>してインストールしてから、もう一度押してください。
+  ブラウザが CC Switch
+  を開くかどうか確認するので、「開く」を選んでください。押しても何も起きない場合は、まだインストールされていない可能性があります。
+  <a href="https://ccswitch.io" target="_blank" rel="noopener"
+    >CC Switch をダウンロード</a
+  >してインストールしてから、もう一度押してください。
 </p>
 
 <script>
@@ -622,7 +639,9 @@ GET ではなく POST を使ってください。GET リクエストはブラウ
       body: JSON.stringify({ app }),
     });
     if (!res.ok) {
-      alert("インポート用リンクの生成に失敗しました。しばらくしてからもう一度お試しください");
+      alert(
+        "インポート用リンクの生成に失敗しました。しばらくしてからもう一度お試しください",
+      );
       return;
     }
     const { link } = await res.json();
@@ -656,15 +675,17 @@ GET ではなく POST を使ってください。GET リクエストはブラウ
 
 ユーザー全員が最新版に更新しているとは限りません。以下の動作は旧バージョンでは異なります。
 
-| 動作 | v4.0.10 以降 | v3.19.0 – v4.0.9 |
-|------|-----------|------------------|
-| スクリプトあり、`usageEnabled` なし | 有効 | 無効 |
-| Codex に同梱する `config.toml` | ホワイトリストに従ってプロバイダーテーブルとモデルフィールドを受け取る | エンドポイント、Key、モデル名だけを取り出し、残りは捨てて固定テンプレートで組み直す |
-| Grok Build に同梱するモデルテーブル | 選ばれたテーブルのフィールドを受け取る | エンドポイント、Key、モデル名だけを取り出す |
-| CC Switch が起動していないときにリンクを押す | 起動後に確認ダイアログが開く | まれに取りこぼし、もう一度押す必要がある |
-| `apiFormat` | アプリごとに換算 | 無視し、常にデフォルト形式を使う |
-| `app=pi` | 対応 | インポートを拒否 |
-| `iconUrl` | ダウンロードしてカードのアイコンにする | 無視し、`icon` または名前の頭文字を表示 |
-| 「インポート後に切り替える / 有効にする」 | 確認ダイアログのスイッチで、`enabled` は初期値 | リンクの `enabled` どおりにそのまま実行。OpenCode / OpenClaw / Hermes は常にアプリの設定へ書き込む |
+| 動作                                         | v4.0.10 以降                                                           | v3.19.0 – v4.0.9                                                                                   |
+| -------------------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| スクリプトあり、`usageEnabled` なし          | 有効                                                                   | 無効                                                                                               |
+| Codex に同梱する `config.toml`               | ホワイトリストに従ってプロバイダーテーブルとモデルフィールドを受け取る | エンドポイント、Key、モデル名だけを取り出し、残りは捨てて固定テンプレートで組み直す                |
+| Grok Build に同梱するモデルテーブル          | 選ばれたテーブルのフィールドを受け取る                                 | エンドポイント、Key、モデル名だけを取り出す                                                        |
+| CC Switch が起動していないときにリンクを押す | 起動後に確認ダイアログが開く                                           | まれに取りこぼし、もう一度押す必要がある                                                           |
+| `apiFormat`                                  | アプリごとに換算                                                       | 無視し、常にデフォルト形式を使う                                                                   |
+| `app=pi`                                     | 対応                                                                   | インポートを拒否                                                                                   |
+| `iconUrl`                                    | ダウンロードしてカードのアイコンにする                                 | 無視し、`icon` または名前の頭文字を表示                                                            |
+| 「インポート後に切り替える / 有効にする」    | 確認ダイアログのスイッチで、`enabled` は初期値                         | リンクの `enabled` どおりにそのまま実行。OpenCode / OpenClaw / Hermes は常にアプリの設定へ書き込む |
+
+後から追加されたアプリは、古いバージョンではインポートを拒否されます。プロバイダーリンクでは Claude Desktop、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi は v4.0.26、GitHub Copilot CLI は v4.0.29、WorkBuddy は v4.0.38、ZCode は v4.0.44（`config` 付きは v4.0.55）以降が必要です。MCP の `apps` では WorkBuddy は v4.0.31、CodeBuddy は v4.0.41、Qoder は v4.0.48 以降が必要です。
 
 どのバージョンでも同じ動作にしたい場合は、使用量クエリに `usageEnabled=true` を明示し、Codex / Grok Build の重要な情報（エンドポイント、Key、モデル）は `config` だけに入れず URL パラメーターにも書いてください。あなたの API がアプリのデフォルト形式でない場合、旧バージョンでインポートしたカードは形式が正しくなくなるので、ボタンの横で CC Switch の更新を促すとよいでしょう。

@@ -24,6 +24,7 @@ import {
   ChevronDown,
   History,
   LayoutGrid,
+  Loader2,
   MoreHorizontal,
 } from "lucide-react";
 import { useSessionSearch } from "@/hooks/useSessionSearch";
@@ -54,6 +55,7 @@ import { HoverTip } from "@/components/ui/hover-tip";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { copyText as copyToClipboard } from "@/lib/clipboard";
 import { isMac } from "@/lib/platform";
 import { SearchField } from "@/components/ui/search-field";
 import {
@@ -99,6 +101,10 @@ type AppFilter = SessionAppId | "all";
 type ArchiveFilter = "all" | "archived" | "unarchived";
 type GroupMode = "time" | "project";
 type DeleteSource = "row" | "reader" | "bar";
+
+// 没有会话的应用（或明确传 "all"）落到「全部应用」
+const toAppFilter = (appId: string): AppFilter =>
+  isSessionAppId(appId) ? appId : "all";
 
 const readGroupMode = (): GroupMode => {
   try {
@@ -155,6 +161,7 @@ const linkButton =
   "h-[22px] rounded-[4px] px-0.5 text-caption text-fg-1 underline decoration-border-strong underline-offset-[3px] hover:decoration-fg-2";
 
 interface SessionManagerPageProps {
+  /** 初始的应用筛选：侧栏进来是 "all"，应用页 ⋯ 进来是那个应用 */
   appId: string;
   /** 管理目标：默认本机；远端目标时列表与删除走 helper */
   target?: ManagementTarget;
@@ -187,8 +194,8 @@ export function SessionManagerPage({
   const contentSearchEnabled =
     target.type === "local" && (settings?.sessionContentSearchEnabled ?? false);
 
-  const [appFilter, setAppFilter] = useState<AppFilter>(
-    isSessionAppId(appId) ? appId : "claude",
+  const [appFilter, setAppFilter] = useState<AppFilter>(() =>
+    toAppFilter(appId),
   );
   const [query, setQuery] = useState("");
   const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>("all");
@@ -226,7 +233,7 @@ export function SessionManagerPage({
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    setAppFilter(isSessionAppId(appId) ? appId : "claude");
+    setAppFilter(toAppFilter(appId));
   }, [appId]);
 
   useEffect(() => {
@@ -465,7 +472,7 @@ export function SessionManagerPage({
   const copyText = useCallback(
     async (text: string, message: string) => {
       try {
-        await navigator.clipboard.writeText(text);
+        await copyToClipboard(text);
         toast.success(message);
       } catch (error) {
         toast.error(
@@ -518,7 +525,7 @@ export function SessionManagerPage({
       );
     } catch (error) {
       try {
-        await navigator.clipboard.writeText(command);
+        await copyToClipboard(command);
       } catch {
         // 复制失败时错误信息里照样给出原因
       }
@@ -794,6 +801,20 @@ export function SessionManagerPage({
   const noSessionsLabel = t("sessionManager.noSessionsCount", {
     defaultValue: "无会话",
   });
+  const loadingSessionsLabel = t("sessionManager.loadingSessions", {
+    defaultValue: "加载会话中...",
+  });
+  // 首次加载时还不知道各应用有几条会话，计数位先转圈，别显示「0 / 无会话」
+  const countSpinner = (
+    <>
+      <Loader2
+        aria-hidden="true"
+        className="h-3 w-3 animate-spin motion-reduce:animate-none"
+        strokeWidth={2}
+      />
+      <span className="sr-only">{loadingSessionsLabel}</span>
+    </>
+  );
 
   // ─── 列表行 ────────────────────────────────────────────────────────────
   const renderRow = (session: SessionMeta, bordered: boolean) => {
@@ -1365,9 +1386,11 @@ export function SessionManagerPage({
                       : appName(appFilter)}
                   </span>
                   <span className="text-caption font-normal tabular-nums text-fg-2">
-                    {currentCount || appFilter === "all"
-                      ? currentCount
-                      : noSessionsLabel}
+                    {isLoading
+                      ? countSpinner
+                      : currentCount || appFilter === "all"
+                        ? currentCount
+                        : noSessionsLabel}
                   </span>
                   <ChevronDown
                     aria-hidden="true"
@@ -1394,27 +1417,34 @@ export function SessionManagerPage({
                   label={t("sessionManager.allApps", {
                     defaultValue: "全部应用",
                   })}
-                  count={String(totalCount)}
+                  count={isLoading ? countSpinner : String(totalCount)}
                   onSelect={() => setAppFilter("all")}
                 />
                 <DropdownMenuSeparator />
                 {menuApps.map((app) => {
                   const count = counts.get(app) ?? 0;
+                  const empty = !isLoading && count === 0;
                   return (
                     <AppMenuItem
                       key={app}
                       pressed={appFilter === app}
-                      dimmed={count === 0}
+                      dimmed={empty}
                       icon={
                         <AppGlyph
                           app={app}
                           size={16}
                           badgeClassName="bg-popover"
-                          className={count === 0 ? "opacity-60" : undefined}
+                          className={empty ? "opacity-60" : undefined}
                         />
                       }
                       label={APP_DISPLAY_NAME[app]}
-                      count={count ? String(count) : noSessionsLabel}
+                      count={
+                        isLoading
+                          ? countSpinner
+                          : count
+                            ? String(count)
+                            : noSessionsLabel
+                      }
                       onSelect={() => setAppFilter(app)}
                     />
                   );
@@ -1658,10 +1688,16 @@ export function SessionManagerPage({
           )}
 
           {isLoading ? (
-            <div className="flex flex-1 items-center justify-center text-body text-fg-2">
-              {t("sessionManager.loadingSessions", {
-                defaultValue: "加载会话中...",
-              })}
+            <div
+              role="status"
+              className="flex flex-1 items-center justify-center gap-2 text-body text-fg-2"
+            >
+              <Loader2
+                aria-hidden="true"
+                className="h-4 w-4 animate-spin motion-reduce:animate-none"
+                strokeWidth={2}
+              />
+              {loadingSessionsLabel}
             </div>
           ) : matches.length === 0 ? (
             renderEmpty()
@@ -1777,7 +1813,7 @@ function AppMenuItem({
   dimmed?: boolean;
   icon: React.ReactNode;
   label: string;
-  count: string;
+  count: React.ReactNode;
   onSelect: () => void;
 }) {
   return (

@@ -1,4 +1,10 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import {
+  type ComponentProps,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { FormLabel } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
@@ -21,47 +27,19 @@ import {
   FetchedModelPicker,
   type FetchedModelSelection,
 } from "./FetchedModelPicker";
-import { ApiKeySection, EndpointField } from "./shared";
+import {
+  ApiKeySection,
+  EndpointField,
+  GptContextWindowHint,
+  ModelIdInput,
+  TokenLimitInput,
+} from "./shared";
 import EndpointSpeedTest from "./EndpointSpeedTest";
 import { zcodeProviderKinds } from "@/config/zcodeProviderPresets";
 import { cn } from "@/lib/utils";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
 import { fillZCodeModel, metadataFilledAnything } from "./modelMetadataFill";
 import type { EndpointCandidate, ProviderCategory, ZCodeModel } from "@/types";
-
-/**
- * Model ID input with local state to prevent focus loss on key change.
- * Mirrors the OpenCode ModelIdInput pattern.
- */
-function ModelIdInput({
-  modelId,
-  onChange,
-  placeholder,
-}: {
-  modelId: string;
-  onChange: (newId: string) => void;
-  placeholder?: string;
-}) {
-  const [localValue, setLocalValue] = useState(modelId);
-
-  useEffect(() => {
-    setLocalValue(modelId);
-  }, [modelId]);
-
-  return (
-    <Input
-      value={localValue}
-      onChange={(e) => setLocalValue(e.target.value)}
-      onBlur={() => {
-        if (localValue !== modelId && localValue.trim()) {
-          onChange(localValue);
-        }
-      }}
-      placeholder={placeholder}
-      className="flex-1"
-    />
-  );
-}
 
 interface ZCodeFormFieldsProps {
   configOnly?: boolean;
@@ -70,12 +48,14 @@ interface ZCodeFormFieldsProps {
   kind: string;
   onKindChange: (value: string) => void;
 
-  // Provider display name (config.json provider.<id>.name)
+  // Provider display name (~/.zcode/v2/provider_config.json)
   name: string;
   onNameChange: (value: string) => void;
 
   // API Key
   apiKey: string;
+  /** 留空时保存会问一句，标星 */
+  apiKeyRequired?: boolean;
   onApiKeyChange: (value: string) => void;
   category?: ProviderCategory;
   shouldShowApiKeyLink: boolean;
@@ -99,6 +79,9 @@ interface ZCodeFormFieldsProps {
   // Models
   models: Record<string, ZCodeModel>;
   onModelsChange: (models: Record<string, ZCodeModel>) => void;
+
+  errorFor?: (field: string) => string | undefined;
+  onModelIdIssue?: ComponentProps<typeof ModelIdInput>["onIssue"];
 }
 
 export function ZCodeFormFields({
@@ -109,6 +92,7 @@ export function ZCodeFormFields({
   name,
   onNameChange,
   apiKey,
+  apiKeyRequired,
   onApiKeyChange,
   category,
   shouldShowApiKeyLink,
@@ -126,6 +110,8 @@ export function ZCodeFormFields({
   onAutoSelectChange,
   models,
   onModelsChange,
+  errorFor,
+  onModelIdIssue,
 }: ZCodeFormFieldsProps) {
   const { t } = useTranslation();
 
@@ -256,8 +242,9 @@ export function ZCodeFormFields({
     });
   };
 
+  const isModelIdTaken = (id: string) =>
+    Object.prototype.hasOwnProperty.call(models, id);
   const handleModelIdChange = (oldKey: string, newKey: string) => {
-    if (oldKey === newKey || !newKey.trim()) return;
     const newModels: Record<string, ZCodeModel> = {};
     for (const [k, v] of Object.entries(models)) {
       if (k === oldKey) {
@@ -369,7 +356,7 @@ export function ZCodeFormFields({
         <p className="text-xs text-muted-foreground">
           {t("zcode.providerNameHint", {
             defaultValue:
-              "Optional display name stored in config.json. Defaults to the provider key if left empty.",
+              "Optional display name stored in provider_config.json. Defaults to the provider key if left empty.",
           })}
         </p>
       </div>
@@ -388,6 +375,7 @@ export function ZCodeFormFields({
         websiteUrl={websiteUrl}
         isPartner={isPartner}
         partnerPromotionKey={partnerPromotionKey}
+        required={apiKeyRequired}
       />
 
       {/* Base URL */}
@@ -451,14 +439,12 @@ export function ZCodeFormFields({
         </div>
 
         {Object.keys(models).length === 0 ? (
-          <p className="text-sm text-muted-foreground py-2">
-            {t("zcode.noModels", { defaultValue: "No models configured" })}
-          </p>
+          <p className="py-2 text-sm text-fg-2">{t("opencode.noModels")}</p>
         ) : (
           <div className="space-y-2">
             {Object.entries(models).map(([key, model]) => (
               <div key={key} className="space-y-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-start gap-2">
                   <Button
                     type="button"
                     variant="ghost"
@@ -476,15 +462,17 @@ export function ZCodeFormFields({
                       )}
                     />
                   </Button>
-                  <div className="flex-1">
-                    <ModelIdInput
-                      modelId={key}
-                      onChange={(newId) => handleModelIdChange(key, newId)}
-                      placeholder={t("zcode.modelId", {
-                        defaultValue: "Model ID",
-                      })}
-                    />
-                  </div>
+                  <ModelIdInput
+                    id={`zcode-${key}-id`}
+                    modelId={key}
+                    isTaken={isModelIdTaken}
+                    onIssue={onModelIdIssue}
+                    error={errorFor?.(`zcode-${key}-id`)}
+                    onChange={(newId) => handleModelIdChange(key, newId)}
+                    placeholder={t("zcode.modelId", {
+                      defaultValue: "Model ID",
+                    })}
+                  />
                   <Button
                     type="button"
                     variant="ghost"
@@ -510,23 +498,21 @@ export function ZCodeFormFields({
                             htmlFor={`zcode-${key}-limit-context`}
                             className="text-xs text-muted-foreground"
                           >
-                            {t("zcode.limitContext", {
-                              defaultValue: "Context",
+                            {t("providerForm.tokenLimits.contextWindow", {
+                              defaultValue: "上下文窗口",
                             })}
                           </FormLabel>
-                          <Input
+                          <TokenLimitInput
+                            kind="context"
                             id={`zcode-${key}-limit-context`}
-                            type="number"
-                            min={1}
-                            step={1}
-                            value={model.limit?.context ?? ""}
-                            onChange={(e) =>
-                              handleModelLimitChange(
-                                key,
-                                "context",
-                                e.target.value,
-                              )
+                            value={model.limit?.context}
+                            onChange={(value) =>
+                              handleModelLimitChange(key, "context", value)
                             }
+                          />
+                          <GptContextWindowHint
+                            modelId={key}
+                            contextWindow={model.limit?.context}
                           />
                         </div>
                         <div className="space-y-1">
@@ -534,22 +520,16 @@ export function ZCodeFormFields({
                             htmlFor={`zcode-${key}-limit-output`}
                             className="text-xs text-muted-foreground"
                           >
-                            {t("zcode.limitOutput", {
-                              defaultValue: "Output",
+                            {t("providerForm.tokenLimits.maxOutputTokens", {
+                              defaultValue: "最大输出 Token",
                             })}
                           </FormLabel>
-                          <Input
+                          <TokenLimitInput
+                            kind="output"
                             id={`zcode-${key}-limit-output`}
-                            type="number"
-                            min={1}
-                            step={1}
-                            value={model.limit?.output ?? ""}
-                            onChange={(e) =>
-                              handleModelLimitChange(
-                                key,
-                                "output",
-                                e.target.value,
-                              )
+                            value={model.limit?.output}
+                            onChange={(value) =>
+                              handleModelLimitChange(key, "output", value)
                             }
                           />
                         </div>

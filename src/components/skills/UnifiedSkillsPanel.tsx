@@ -47,6 +47,7 @@ import {
   type SkillBackupEntry,
   type SkillUpdateInfo,
   useBulkToggleSkillApp,
+  useCheckSelectedSkillUpdates,
   useCheckSkillUpdates,
   useDeleteSkillBackup,
   useDiscoverableSkills,
@@ -63,6 +64,8 @@ import {
   useSkillBackups,
   useSkillRepoTokenActions,
   useSkillRepoTokens,
+  useMissingSkills,
+  useRemoveMissingSkills,
   useSkillRepos,
   useToggleSkillApp,
   useUninstallSkill,
@@ -120,6 +123,7 @@ const failKey = (id: string, app: AppId) => `${id}\u0000${app}`;
 
 type ConfirmState =
   | { kind: "uninstall"; ids: string[] }
+  | { kind: "removeMissing"; ids: string[] }
   | { kind: "updateAll" }
   | { kind: "deleteBackup"; backup: SkillBackupEntry };
 
@@ -222,6 +226,8 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const [dismissedUnmanaged, setDismissedUnmanaged] = useState<number | null>(
     null,
   );
+  /** 关掉「文件已不在」提示时的数量，数量变了再提示 */
+  const [dismissedMissing, setDismissedMissing] = useState<number | null>(null);
   /** 关掉的是哪一次检查的「仓库没读到」横幅（按检查时间记） */
   const [dismissedRepoFailAt, setDismissedRepoFailAt] = useState<number | null>(
     null,
@@ -253,6 +259,8 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const toggleAppMutation = useToggleSkillApp(target);
   const bulkToggleAppMutation = useBulkToggleSkillApp(target);
   const uninstallMutation = useUninstallSkill(target);
+  const { data: missingIds } = useMissingSkills(target);
+  const removeMissingMutation = useRemoveMissingSkills(target);
   const restoreBackupMutation = useRestoreSkillBackup(target);
   // 进入页面时静默扫描一次「本机已有但未管理」的 Skill
   const { data: unmanagedSkills, refetch: scanUnmanaged } =
@@ -262,9 +270,15 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const {
     data: updateCheck,
     refetch: checkUpdates,
-    isFetching: isCheckingUpdates,
+    isFetching: isCheckingAllUpdates,
     dataUpdatedAt: updatesCheckedAt,
   } = useCheckSkillUpdates(target);
+  const {
+    mutateAsync: checkSelectedUpdates,
+    isPending: isCheckingSelectedUpdates,
+    supported: checkSelectedSupported,
+  } = useCheckSelectedSkillUpdates(target);
+  const isCheckingUpdates = isCheckingAllUpdates || isCheckingSelectedUpdates;
   const skillUpdates = updateCheck?.updates;
   const updateRepoFailures = updateCheck?.failures ?? [];
   const updateSkillMutation = useUpdateSkill(target);
@@ -275,6 +289,7 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     toggleAppMutation.isPending ||
     bulkToggleAppMutation.isPending ||
     uninstallMutation.isPending ||
+    removeMissingMutation.isPending ||
     restoreBackupMutation.isPending ||
     importMutation.isPending ||
     installFromZipMutation.isPending ||
@@ -329,6 +344,13 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     apps.map((app) => APP_DISPLAY_NAME[app]).join(listSeparator);
   const noun = t("skillsPage.noun");
   const installedSkills = skills ?? [];
+
+  // ─── 文件已不在的 Skill ─────────────────────────────────────────────
+  const missingIdSet = useMemo(() => new Set(missingIds), [missingIds]);
+  const missingSkills = installedSkills.filter((skill) =>
+    missingIdSet.has(skill.id),
+  );
+  const nMissing = missingSkills.length;
 
   // ─── 更新 ───────────────────────────────────────────────────────────
   const applicableSkillUpdates = useMemo(() => {
@@ -606,7 +628,19 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   };
 
   // ─── 卸载 / 更新 ────────────────────────────────────────────────────
-  const uninstallIds = async (ids: string[]) => {
+  /** 没有主副本可比对的，普通卸载可能删掉用户自己的同名目录：这些只移除记录 */
+  const askUninstall = (ids: string[]) =>
+    setConfirm({
+      kind: ids.every((id) => missingIdSet.has(id))
+        ? "removeMissing"
+        : "uninstall",
+      ids,
+    });
+
+  const uninstallIds = async (allIds: string[]) => {
+    const recordOnly = allIds.filter((id) => missingIdSet.has(id));
+    if (recordOnly.length > 0 && !(await removeMissing(recordOnly))) return;
+    const ids = allIds.filter((id) => !missingIdSet.has(id));
     if (!beginWrite(true)) return;
     const done: InstalledSkill[] = [];
     let piWarning: string | undefined;
@@ -655,6 +689,26 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     };
     if (piWarning) toast.warning(text, options);
     else toast.success(text, options);
+  };
+
+  const removeMissing = async (ids: string[]) => {
+    if (!beginWrite(true)) return false;
+    try {
+      const removed = await removeMissingMutation.mutateAsync(ids);
+      if (removed.length > 0) {
+        toast.success(
+          t("skillsPage.toast.missingRemoved", { count: removed.length }),
+          { closeButton: true },
+        );
+      }
+      return true;
+    } catch (error) {
+      toast.error(t("common.error"), { description: String(error) });
+      return false;
+    } finally {
+      setConfirm(null);
+      endWrite();
+    }
   };
 
   const updateIds = async (ids: string[], allowOpenDialog = false) => {
@@ -721,6 +775,51 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       } else {
         // 查到就直接问要不要全部更新，不用再去筛选里找「全部更新」
         setConfirm({ kind: "updateAll" });
+      }
+    } catch (error) {
+      toast.error(t("common.error"), { description: String(error) });
+    } finally {
+      checkUpdatesLockRef.current = false;
+    }
+  };
+
+  const handleUpdateSelected = async () => {
+    const knownIds = [...selected].filter((id) => updatesMap[id]);
+    const uncheckedIds = [...selected].filter((id) => !updatesMap[id]);
+    // 旧 Helper 不支持按所选检查时，只更新已知有更新的项，不盲更。
+    if (uncheckedIds.length === 0 || !checkSelectedSupported) {
+      if (knownIds.length === 0) {
+        toast.info(t("skillsPage.toast.noUpdatesInSelection"), {
+          closeButton: true,
+        });
+        return;
+      }
+      await updateIds(knownIds);
+      return;
+    }
+    if (
+      checkUpdatesLockRef.current ||
+      writeLockRef.current ||
+      interactionBlocked
+    ) {
+      return;
+    }
+    checkUpdatesLockRef.current = true;
+    try {
+      const { updates, failures } = await checkSelectedUpdates(uncheckedIds);
+      checkUpdatesLockRef.current = false;
+      const outdatedIds = [...knownIds, ...updates.map(({ id }) => id)];
+      if (outdatedIds.length > 0) {
+        await updateIds(outdatedIds);
+      } else if (failures.length > 0) {
+        toast.warning(
+          t("skills.updatesIncomplete", { count: failures.length }),
+          { closeButton: true },
+        );
+      } else {
+        toast.info(t("skillsPage.toast.noUpdatesInSelection"), {
+          closeButton: true,
+        });
       }
     } catch (error) {
       toast.error(t("common.error"), { description: String(error) });
@@ -1412,6 +1511,7 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     appIds={appIds}
                     checked={selected.has(skill.id)}
                     hasUpdate={Boolean(updatesMap[skill.id])}
+                    missing={missingIdSet.has(skill.id)}
                     isUpdating={
                       updateSkillMutation.isPending &&
                       updateSkillMutation.variables === skill.id
@@ -1461,7 +1561,7 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     }
                     onUninstall={() => {
                       if (writeLockRef.current || interactionBlocked) return;
-                      setConfirm({ kind: "uninstall", ids: [skill.id] });
+                      askUninstall([skill.id]);
                     }}
                   />
                 ))}
@@ -1477,13 +1577,22 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     nUnmanaged > 0 && dismissedUnmanaged !== nUnmanaged && nInstalled > 0;
   const showUpdateRepoFailBanner =
     updateRepoFailures.length > 0 && dismissedRepoFailAt !== updatesCheckedAt;
-  const showNotices = showUnmanagedBanner || showUpdateRepoFailBanner;
+  const showMissingBanner = nMissing > 0 && dismissedMissing !== nMissing;
+  const showNotices =
+    showUnmanagedBanner || showUpdateRepoFailBanner || showMissingBanner;
   const showInstalledToolbar = loadOk && nInstalled > 0;
 
+  const removeMissingTargets =
+    confirm?.kind === "removeMissing"
+      ? installedSkills.filter((skill) => confirm.ids.includes(skill.id))
+      : [];
   const uninstallTargets =
     confirm?.kind === "uninstall"
       ? installedSkills.filter((skill) => confirm.ids.includes(skill.id))
       : [];
+  const nUninstallMissing = uninstallTargets.filter((skill) =>
+    missingIdSet.has(skill.id),
+  ).length;
 
   return (
     <>
@@ -1679,16 +1788,7 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     size="compact"
                     className="px-2"
                     disabled={controlsDisabled}
-                    onClick={() => {
-                      const ids = [...selected].filter((id) => updatesMap[id]);
-                      if (ids.length === 0) {
-                        toast.info(t("skillsPage.toast.noUpdatesInSelection"), {
-                          closeButton: true,
-                        });
-                        return;
-                      }
-                      void updateIds(ids);
-                    }}
+                    onClick={() => void handleUpdateSelected()}
                   >
                     {t("skills.update")}
                   </Button>
@@ -1698,9 +1798,7 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     size="compact"
                     className="px-2 text-danger-text hover:text-danger-text"
                     disabled={controlsDisabled}
-                    onClick={() =>
-                      setConfirm({ kind: "uninstall", ids: [...selected] })
-                    }
+                    onClick={() => askUninstall([...selected])}
                   >
                     {t("skillsPage.bulk.uninstall")}
                   </Button>
@@ -1760,6 +1858,33 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                 {t("skillsPage.repoFail.updatesBody")}
               </Notice>
             )}
+            {showMissingBanner && (
+              <Notice
+                tone="warning"
+                title={t("skillsPage.missing.title", { count: nMissing })}
+                actions={
+                  <Button
+                    type="button"
+                    variant="neutral"
+                    size="compact"
+                    disabled={controlsDisabled}
+                    onClick={() => {
+                      if (writeLockRef.current || interactionBlocked) return;
+                      setConfirm({
+                        kind: "removeMissing",
+                        ids: missingSkills.map((skill) => skill.id),
+                      });
+                    }}
+                  >
+                    {t("skillsPage.missing.review")}
+                  </Button>
+                }
+                onDismiss={() => setDismissedMissing(nMissing)}
+                dismissLabel={t("skillsPage.banner.close")}
+              >
+                {t("skillsPage.missing.body")}
+              </Notice>
+            )}
             {showUnmanagedBanner && (
               <Notice
                 title={t("skillsPage.banner.unmanaged", {
@@ -1815,7 +1940,19 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                 count: uninstallTargets.length,
               })
         }
-        body={t("skillsPage.confirm.uninstallBody", { path: BACKUP_DIR })}
+        body={
+          <>
+            {t("skillsPage.confirm.uninstallBody", { path: BACKUP_DIR })}
+            {nUninstallMissing > 0 && (
+              <>
+                {" "}
+                {t("skillsPage.missing.uninstallNote", {
+                  count: nUninstallMissing,
+                })}
+              </>
+            )}
+          </>
+        }
         confirmLabel={
           uninstallTargets.length === 1
             ? t("skills.uninstall")
@@ -1826,6 +1963,41 @@ const TargetSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
         pending={writePending}
         onConfirm={() =>
           confirm?.kind === "uninstall" && void uninstallIds(confirm.ids)
+        }
+        onCancel={() => setConfirm(null)}
+      />
+
+      <V7ConfirmDialog
+        open={confirm?.kind === "removeMissing"}
+        title={
+          removeMissingTargets.length === 1
+            ? t("skillsPage.missing.confirmTitleOne", {
+                name: removeMissingTargets[0].name,
+              })
+            : t("skillsPage.missing.confirmTitle", {
+                count: removeMissingTargets.length,
+              })
+        }
+        body={t("skillsPage.missing.confirmBody")}
+        details={
+          <ul
+            aria-label={t("skillsPage.missing.listAria")}
+            className="max-h-60 divide-y divide-border overflow-y-auto rounded-control border border-border"
+          >
+            {removeMissingTargets.map((skill) => (
+              <li
+                key={skill.id}
+                className="truncate px-3 py-2 text-body font-medium text-fg-1"
+              >
+                {skill.name}
+              </li>
+            ))}
+          </ul>
+        }
+        confirmLabel={t("skillsPage.missing.confirmButton")}
+        pending={writePending}
+        onConfirm={() =>
+          confirm?.kind === "removeMissing" && void removeMissing(confirm.ids)
         }
         onCancel={() => setConfirm(null)}
       />
@@ -1956,6 +2128,8 @@ interface InstalledRowProps {
   appIds: AppId[];
   checked: boolean;
   hasUpdate: boolean;
+  /** 主副本已经不在，只剩记录 */
+  missing: boolean;
   isUpdating: boolean;
   highlighted: boolean;
   /** 闪烁结束后清掉，下次跳到同一行还能再闪 */
@@ -1980,6 +2154,7 @@ function InstalledRow({
   appIds,
   checked,
   hasUpdate,
+  missing,
   isUpdating,
   highlighted,
   onHighlightDone,
@@ -2088,6 +2263,9 @@ function InstalledRow({
                   {t("skills.updateAvailable")}
                 </button>
               </HoverTip>
+            )}
+            {missing && (
+              <NeutralBadge>{t("skillsPage.missing.badge")}</NeutralBadge>
             )}
             {!enabled && <NeutralBadge>{t("mcpPage.notEnabled")}</NeutralBadge>}
           </div>

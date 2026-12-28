@@ -276,6 +276,24 @@ it("reopens Claude Desktop with the refreshed row and keeps a replacement key", 
     refreshed.settingsConfig.env,
   );
 });
+it("does not allow a missing remote agy key to be bypassed with save anyway", async () => {
+  renderWithQueryClient(<AddProviderDialog {...common} appId="agy" />);
+  fireEvent.click(await screen.findByText("providerPreset.custom"));
+  fireEvent.change(document.querySelector('input[name="name"]')!, {
+    target: { value: "Test" },
+  });
+  fireEvent.submit(document.querySelector("#provider-form")!);
+  await waitFor(() => expect(document.querySelector("#apiKey")).toHaveFocus());
+  expect(
+    screen.getByText("providerForm.validation.apiKeyRequired"),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText("providerForm.softValidation.saveAnyway"),
+  ).toBeNull();
+  expect(common.onSubmit).not.toHaveBeenCalled();
+  expect(authApi.authGetStatus).not.toHaveBeenCalled();
+});
+
 it.each(["agy", "zcode", "claude-desktop"] as const)(
   "creates a custom %s provider without native actions",
   async (appId) => {

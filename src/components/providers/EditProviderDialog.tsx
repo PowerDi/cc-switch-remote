@@ -20,6 +20,7 @@ import {
   type ManagementTarget,
   type AuthCenterTarget,
 } from "@/lib/api";
+import { appHas } from "@/config/appSpecs";
 import { useTargetAsyncGeneration } from "@/hooks/useTargetAsyncGeneration";
 import {
   isRemoteConfigOnlyApp,
@@ -38,7 +39,7 @@ import type {
 } from "@/lib/api/providers";
 import { useLiveEditConflict } from "@/components/providers/LiveEditConflictDialog";
 import { toastEditorViewFailed } from "@/components/providers/forms/hooks/useDraftEditorProjection";
-import { isPiFamilyApp, usesEditorView } from "@/config/appConfig";
+import { usesEditorView } from "@/config/appConfig";
 
 interface EditProviderDialogProps {
   open: boolean;
@@ -220,22 +221,6 @@ function EditProviderPanel({
     (submitting: boolean) => {
       if (currentFormSessionToken.current === formSessionToken) {
         setFormSubmittingState({ token: formSessionToken, submitting });
-      }
-    },
-    [formSessionToken],
-  );
-  const [formReadyState, setFormReadyState] = useState({
-    token: formSessionToken,
-    ready: !isPiFamilyApp(appId),
-  });
-  const isFormReady =
-    formReadyState.token === formSessionToken
-      ? formReadyState.ready
-      : !isPiFamilyApp(appId);
-  const handleSubmitReadyChange = useCallback(
-    (ready: boolean) => {
-      if (currentFormSessionToken.current === formSessionToken) {
-        setFormReadyState({ token: formSessionToken, ready });
       }
     },
     [formSessionToken],
@@ -491,13 +476,16 @@ function EditProviderPanel({
       if (!provider) return;
 
       // 注意：values.settingsConfig 已经是最终的配置字符串
-      // ProviderForm 已经为不同的 app 类型（Claude/Codex/Gemini）正确组装了配置
+      // ProviderForm 已经为不同的 app 类型（所有受支持的应用）正确组装了配置
       const parsedConfig = JSON.parse(values.settingsConfig) as Record<
         string,
         unknown
       >;
       const nextProviderId =
-        (appId === "opencode" || appId === "openclaw" || appId === "pi") &&
+        (appId === "opencode" ||
+          appId === "openclaw" ||
+          appId === "pi" ||
+          appId === "omp") &&
         values.providerKey?.trim()
           ? values.providerKey.trim()
           : provider.id;
@@ -596,7 +584,7 @@ function EditProviderPanel({
       }
       backLabel={t("provider.backToList")}
       onClose={handlePanelClose}
-      contentClassName={appId === "pi" ? "pb-0 pt-4" : "pt-4"}
+      contentClassName={appHas(appId, "piFamily") ? "pb-0 pt-4" : "pt-4"}
       footer={
         <>
           <Button
@@ -612,7 +600,7 @@ function EditProviderPanel({
             form="provider-form"
             variant="solid"
             size="regular"
-            disabled={isFormSubmitting || !isFormReady}
+            disabled={isFormSubmitting}
           >
             {isFormSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
             {t("common.save")}
@@ -635,7 +623,6 @@ function EditProviderPanel({
           onCancel={closeDialog}
           onManageAuthAccounts={configOnly ? undefined : setAuthSettingsTarget}
           onSubmittingChange={handleSubmittingChange}
-          onSubmitReadyChange={handleSubmitReadyChange}
           initialData={initialData}
           target={target}
           showButtons={false}

@@ -56,6 +56,7 @@ import {
 } from "@/lib/authBinding";
 import {
   isOfficialAccount,
+  isManagedOfficialAccountCard,
   resolveCodexOfficialIdentity,
   supportsConnectivityCheck,
 } from "@/utils/providerCapabilities";
@@ -71,6 +72,7 @@ import {
   CodebuddyOfficialQuota,
   CodexOauthAccountLine,
   CopilotAccountSubtitle,
+  CopilotCliOfficialSubtitle,
   XaiAccountSubtitle,
 } from "./ProviderCardAccountLines";
 import { ProviderCardActions } from "./ProviderCardActions";
@@ -343,16 +345,19 @@ export function ProviderCard({
         t,
         claudeDefaultPlan?.subscriptionType,
         claudeDefaultPlan?.rateLimitTier,
+        claudeDefaultPlan?.displayName,
       )
     : null;
 
   // Copilot CLI 官方卡的 Premium 额度可在「配置用量查询」里开关；没设置过时，绑了授权中心
   // 账号的卡默认显示，没绑的默认不显示（打开后跟着 Copilot CLI 当前登录的账号查）。
   const isCopilotCliOfficial = appId === "copilot" && isOfficial;
+  const copilotCliBoundAccountId = isCopilotCliOfficial
+    ? resolveManagedAccountId(provider.meta, "github_copilot")?.trim() || null
+    : null;
   const copilotCliQuotaEnabled =
     isCopilotCliOfficial &&
-    (provider.meta?.usage_script?.enabled ??
-      Boolean(resolveManagedAccountId(provider.meta, "github_copilot")));
+    (provider.meta?.usage_script?.enabled ?? Boolean(copilotCliBoundAccountId));
   const isCopilot =
     !presentation.editOnly &&
     appId !== "copilot" &&
@@ -393,35 +398,37 @@ export function ProviderCard({
         resolveManagedAccountId(provider.meta, PROVIDER_TYPES.GITHUB_COPILOT) ??
           "default",
       ]
-    : isCodexOauth
-      ? !isBoundCodexOfficial || usageEnabled
-        ? [
-            "codex_oauth",
-            "quota",
-            resolveManagedAccountId(
-              provider.meta,
-              PROVIDER_TYPES.CODEX_OAUTH,
-            ) ?? "default",
-          ]
-        : null
-      : isXaiOauth
-        ? !grokBoundAccountId || usageEnabled
+    : copilotCliQuotaEnabled && copilotCliBoundAccountId
+      ? ["copilot", "quota", copilotCliBoundAccountId]
+      : isCodexOauth
+        ? !isBoundCodexOfficial || usageEnabled
           ? [
-              "xai_oauth",
+              "codex_oauth",
               "quota",
               resolveManagedAccountId(
                 provider.meta,
-                PROVIDER_TYPES.XAI_OAUTH,
+                PROVIDER_TYPES.CODEX_OAUTH,
               ) ?? "default",
             ]
           : null
-        : appId === "kimi" && isOfficial
-          ? ["kimi_oauth", "quota", provider.id]
-          : isOfficial && officialSubscriptionEnabled && appId !== "claude"
-            ? agyBoundAccountId
-              ? ["agy_oauth", "quota", agyBoundAccountId]
-              : subscriptionKeys.quota(appId)
-            : null;
+        : isXaiOauth
+          ? !grokBoundAccountId || usageEnabled
+            ? [
+                "xai_oauth",
+                "quota",
+                resolveManagedAccountId(
+                  provider.meta,
+                  PROVIDER_TYPES.XAI_OAUTH,
+                ) ?? "default",
+              ]
+            : null
+          : appId === "kimi" && isOfficial
+            ? ["kimi_oauth", "quota", provider.id]
+            : isOfficial && officialSubscriptionEnabled && appId !== "claude"
+              ? agyBoundAccountId
+                ? ["agy_oauth", "quota", agyBoundAccountId]
+                : subscriptionKeys.quota(appId)
+              : null;
   const quotaPlan = useQuotaPlan(
     quotaPlanKey &&
       (quotaPlanKey[0] === "codex_oauth" || quotaPlanKey[0] === "xai_oauth")
@@ -607,13 +614,11 @@ export function ProviderCard({
 
           {isCodebuddyOfficial ? (
             <CodebuddyOfficialAccountLine
-              provider={provider}
               accountId={codebuddyAccountId}
               manualNote={manualNote}
-              onEdit={onEdit}
             />
           ) : appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
-            <WorkBuddyOfficialAccountLine provider={provider} onEdit={onEdit} />
+            <WorkBuddyOfficialAccountLine provider={provider} />
           ) : codexOfficialIdentity === "native_login" ? (
             <div className="mt-0.5 flex min-w-0 items-center gap-2 text-caption text-fg-2">
               <span className="min-w-0 truncate" title={manualNote}>
@@ -632,6 +637,7 @@ export function ProviderCard({
               manualNote={manualNote}
               planSuffix={planSuffix()}
               onEdit={onEdit}
+              allowChooseAccount={!isOfficial}
             />
           ) : target.type === "local" && grokBoundAccountId ? (
             <GrokBoundAccountLine
@@ -653,6 +659,14 @@ export function ProviderCard({
               manualNote={manualNote}
               planSuffix={planSuffix("-ms-0.5")}
               fallback={oauthSubtitle}
+            />
+          ) : copilotCliBoundAccountId ? (
+            <CopilotCliOfficialSubtitle
+              providerName={provider.name}
+              accountId={copilotCliBoundAccountId}
+              manualNote={manualNote}
+              model={copilotSummary}
+              planSuffix={planSuffix("-ms-0.5")}
             />
           ) : copilotSummary ? (
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
@@ -805,6 +819,7 @@ export function ProviderCard({
               // CodeBuddy 的卡片 ID 就是 models.json 里的模型 id（发给上游的模型名），副本只能换一个
               // 不存在的 id 且编辑时改不了；官方登录卡另建即可，所以 CodeBuddy 不提供复制
               onDuplicate &&
+              !isManagedOfficialAccountCard(appId, provider) &&
               !((appId === "kimi" || appId === "qoder") && isOfficial) &&
               appId !== "codebuddy"
                 ? () => onDuplicate(provider)

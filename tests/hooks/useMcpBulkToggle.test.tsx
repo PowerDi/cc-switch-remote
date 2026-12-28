@@ -1,14 +1,15 @@
 import type { PropsWithChildren } from "react";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useBulkToggleMcpApp } from "@/hooks/useMcp";
+import { useBulkToggleMcpApp, useMcpDiscovery } from "@/hooks/useMcp";
 import type { ManagementTarget } from "@/lib/api/remote";
 
 const toggleAppMock = vi.hoisted(() => vi.fn());
+const scanMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/api/mcp", () => ({
-  mcpApi: { toggleApp: toggleAppMock },
+  mcpApi: { toggleApp: toggleAppMock, scanUnmanaged: scanMock },
 }));
 
 const remoteTarget = {
@@ -28,6 +29,7 @@ function createWrapper(queryClient: QueryClient) {
 describe("useBulkToggleMcpApp remote routing", () => {
   beforeEach(() => {
     toggleAppMock.mockReset();
+    scanMock.mockReset();
   });
 
   it("keeps every bulk MCP toggle on the selected remote target and invalidates only that target", async () => {
@@ -93,4 +95,29 @@ describe("useBulkToggleMcpApp remote routing", () => {
       },
     ]);
   });
+});
+
+it("only discovers when the MCP page enables it and reuses recent results", async () => {
+  scanMock.mockResolvedValue({
+    servers: [{ id: "a", apps: ["claude"] }],
+    failedApps: [],
+  });
+  const client = new QueryClient();
+  const wrapper = createWrapper(client);
+  const first = renderHook(({ enabled }) => useMcpDiscovery(enabled), {
+    initialProps: { enabled: false },
+    wrapper,
+  });
+  expect(scanMock).not.toHaveBeenCalled();
+  first.rerender({ enabled: true });
+  await waitFor(() =>
+    expect(first.result.current.data?.servers).toHaveLength(1),
+  );
+  expect(scanMock).toHaveBeenCalledTimes(1);
+  first.unmount();
+  const second = renderHook(() => useMcpDiscovery(), { wrapper });
+  expect(second.result.current.data?.servers).toHaveLength(1);
+  expect(scanMock).toHaveBeenCalledTimes(1);
+  second.unmount();
+  client.clear();
 });

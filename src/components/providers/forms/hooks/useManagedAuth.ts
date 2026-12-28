@@ -4,7 +4,11 @@ import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { authApi, remoteApi } from "@/lib/api";
 import { deliverLoginLink } from "@/lib/authLoginLink";
-import { invalidateManagedAuthQuotaCaches } from "@/lib/query/subscription";
+import {
+  invalidateAgyLoginCaches,
+  invalidateManagedAuthQuotaCaches,
+} from "@/lib/query/subscription";
+import { appIdForAuthTarget } from "@/lib/authBinding";
 import { CODEX_OAUTH_DUPLICATE_ACCOUNT_ERROR } from "@/lib/api/auth";
 import type { CodexLoginMethod } from "@/lib/api/auth";
 import { copyText } from "@/lib/clipboard";
@@ -166,6 +170,37 @@ export function useManagedAuth(
     return refetchStatus();
   }, [refetchStatus, remoteHealthQuery, target.type]);
 
+  const invalidateAppProviders = useCallback(
+    () =>
+      queryClient.invalidateQueries({
+        queryKey: ["providers", appIdForAuthTarget(authProvider)],
+        predicate: ({ queryKey }) => (queryKey[2] ?? "local") === targetKey,
+        refetchType: "all",
+      }),
+    [authProvider, queryClient, targetKey],
+  );
+
+  // Provider cards and the sidebar use distinct status keys. Only refresh
+  // observers belonging to this provider on the selected host.
+  const refreshAccountCards = useCallback(async () => {
+    await Promise.all([
+      invalidateAppProviders(),
+      queryClient.invalidateQueries({
+        queryKey: ["managed-auth-status"],
+        predicate: ({ queryKey: key }) => {
+          if (key[1] === targetKey)
+            return key[2] === authProvider || key[3] === authProvider;
+          return (
+            key[1] === authProvider &&
+            (targetKey === "local"
+              ? !String(key[2]).startsWith("remote:")
+              : key[2] === targetKey)
+          );
+        },
+      }),
+    ]);
+  }, [authProvider, invalidateAppProviders, queryClient, targetKey]);
+
   const stopPolling = useCallback(() => {
     if (pollingIntervalRef.current) {
       clearInterval(pollingIntervalRef.current);
@@ -193,17 +228,15 @@ export function useManagedAuth(
           activeDeviceCode,
           connectionTarget,
         );
-        if (!cancelled) {
-          await queryClient.invalidateQueries({ queryKey });
-        }
+        if (!cancelled) await refreshAccountCards();
         return cancelled;
       } catch (e) {
         console.debug("[ManagedAuth] Failed to cancel device flow:", e);
-        await queryClient.invalidateQueries({ queryKey });
+        await refreshAccountCards();
         return false;
       }
     },
-    [authProvider, connectionTarget, queryClient, queryKey],
+    [authProvider, connectionTarget, refreshAccountCards],
   );
 
   const queueBackendCancellation = useCallback(
@@ -351,8 +384,15 @@ export function useManagedAuth(
             ).some((a) => a.id === newAccount.id);
             const completionGeneration = flowGenerationRef.current;
             setPollingState("success");
-            await refetchStatus();
-            await queryClient.invalidateQueries({ queryKey });
+            if (authProvider === "agy_oauth" && target.type === "local") {
+              await Promise.all([
+                queryClient.invalidateQueries({ queryKey }),
+                invalidateAgyLoginCaches(queryClient, { awaitQuota: false }),
+                invalidateAppProviders(),
+              ]);
+            } else {
+              await refreshAccountCards();
+            }
             if (
               !isCurrentGeneration(requestGeneration) ||
               completionGeneration !== flowGenerationRef.current
@@ -456,14 +496,7 @@ export function useManagedAuth(
       setError(e instanceof Error ? e.message : String(e));
       await refetchStatus();
     },
-    onSettled: async () => {
-      if (authProvider === "codex_oauth") {
-        await queryClient.invalidateQueries({
-          queryKey: ["providers", "codex"],
-          predicate: ({ queryKey }) => (queryKey[2] ?? "local") === targetKey,
-        });
-      }
-    },
+    onSettled: invalidateAppProviders,
   });
 
   const removeAccountMutation = useMutation({
@@ -496,14 +529,7 @@ export function useManagedAuth(
       // Account removal can succeed before provider unbinding fails.
       if (authProvider === "codex_oauth") await refetchStatus();
     },
-    onSettled: async () => {
-      if (authProvider === "codex_oauth") {
-        await queryClient.invalidateQueries({
-          queryKey: ["providers", "codex"],
-          predicate: ({ queryKey }) => (queryKey[2] ?? "local") === targetKey,
-        });
-      }
-    },
+    onSettled: invalidateAppProviders,
   });
 
   const setDefaultAccountMutation = useMutation({

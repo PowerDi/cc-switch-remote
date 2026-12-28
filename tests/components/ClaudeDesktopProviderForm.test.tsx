@@ -58,6 +58,8 @@ const authState = vi.hoisted(() => ({
 }));
 const toastMocks = vi.hoisted(() => ({
   error: vi.fn(),
+  info: vi.fn(),
+  success: vi.fn(),
 }));
 const modelFetchMocks = vi.hoisted(() => ({
   fetchCodexOauthModels: vi.fn(),
@@ -129,6 +131,8 @@ describe("ClaudeDesktopProviderForm", () => {
     modelFetchApiMock.showFetchModelsError.mockReset();
     authState.codexReauthRequired = false;
     toastMocks.error.mockReset();
+    toastMocks.info.mockReset();
+    toastMocks.success.mockReset();
     modelFetchMocks.fetchCodexOauthModels.mockReset();
   });
 
@@ -464,7 +468,7 @@ describe("ClaudeDesktopProviderForm", () => {
 
     expect(screen.getByText("模型列表")).toBeInTheDocument();
     expect(
-      screen.queryByPlaceholderText("claude-sonnet-4-6"),
+      screen.queryByPlaceholderText("claude-sonnet-5-5"),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByDisplayValue("claude-sonnet-5"),
@@ -497,14 +501,14 @@ describe("ClaudeDesktopProviderForm", () => {
 
     // 固定四档（Sonnet / Opus / Fable / Haiku）下有四个菜单显示名输入，取 Sonnet（首个）。
     const input = screen.getAllByPlaceholderText(
-      "DeepSeek V4 Pro",
+      "DeepSeek V4.1 Flash",
     )[0] as HTMLInputElement;
     input.focus();
 
     fireEvent.change(input, { target: { value: "DeepSeek V4 Pro" } });
 
     const currentInput = screen.getAllByPlaceholderText(
-      "DeepSeek V4 Pro",
+      "DeepSeek V4.1 Flash",
     )[0] as HTMLInputElement;
     expect(currentInput).toHaveValue("DeepSeek V4 Pro");
     expect(document.activeElement).toBe(currentInput);
@@ -530,14 +534,14 @@ describe("ClaudeDesktopProviderForm", () => {
     });
 
     const input = screen.getByPlaceholderText(
-      "claude-sonnet-4-6",
+      "claude-sonnet-5-5",
     ) as HTMLInputElement;
     input.focus();
 
     fireEvent.change(input, { target: { value: "claude-12345" } });
 
     const currentInput = screen.getByPlaceholderText(
-      "claude-sonnet-4-6",
+      "claude-sonnet-5-5",
     ) as HTMLInputElement;
     expect(currentInput).toHaveValue("claude-12345");
     expect(document.activeElement).toBe(currentInput);
@@ -561,11 +565,9 @@ describe("ClaudeDesktopProviderForm", () => {
     });
 
     // 固定四档：每档各一个「菜单显示名」输入框，无论初始只配了几档。
-    // Haiku 档的占位示例是 "DeepSeek V4 Flash"、其余三档是 "DeepSeek V4 Pro"
-    // （见组件的 role-consistent 占位逻辑），故用正则同时匹配两种占位、数满四档。
-    expect(
-      screen.getAllByPlaceholderText(/DeepSeek V4 (Pro|Flash)/),
-    ).toHaveLength(4);
+    expect(screen.getAllByPlaceholderText("DeepSeek V4.1 Flash")).toHaveLength(
+      4,
+    );
   });
 
   it("代理模式初始无路由且默认路由未就绪时不渲染空四档", () => {
@@ -586,7 +588,9 @@ describe("ClaudeDesktopProviderForm", () => {
       },
     });
 
-    expect(screen.queryAllByPlaceholderText("DeepSeek V4 Pro")).toHaveLength(0);
+    expect(
+      screen.queryAllByPlaceholderText("DeepSeek V4.1 Flash"),
+    ).toHaveLength(0);
   });
 
   it("保存模型映射时补齐固定四档并把留空档回填为 Sonnet 模型", async () => {

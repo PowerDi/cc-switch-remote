@@ -39,6 +39,10 @@ export interface SwitchResult {
   codexHistorySplit?: CodexHistorySplitHint;
 }
 
+export interface ProviderMutationResult {
+  clientConfigChanged: boolean;
+}
+
 export interface OpenTerminalOptions {
   cwd?: string;
   /** 启动时跳过权限确认：Claude Code 与 agy 加 `--dangerously-skip-permissions`，Codex 加 `--dangerously-bypass-approvals-and-sandbox` */
@@ -153,9 +157,9 @@ export const providersApi = {
     addToLive?: boolean,
     target: ManagementTarget = { type: "local" },
     editorSave?: ProviderEditorSave,
-  ): Promise<boolean> {
+  ): Promise<ProviderMutationResult> {
     if (target.type === "remote") {
-      return await remoteApi.addProvider(
+      await remoteApi.addProvider(
         target.profile,
         appId,
         provider,
@@ -163,6 +167,7 @@ export const providersApi = {
         target.secret,
         editorSave,
       );
+      return { clientConfigChanged: false };
     }
     return await invoke("add_provider", {
       provider,
@@ -178,9 +183,9 @@ export const providersApi = {
     originalId?: string,
     target: ManagementTarget = { type: "local" },
     editorSave?: ProviderEditorSave,
-  ): Promise<boolean> {
+  ): Promise<ProviderMutationResult> {
     if (target.type === "remote") {
-      return await remoteApi.updateProvider(
+      await remoteApi.updateProvider(
         target.profile,
         appId,
         provider,
@@ -188,6 +193,8 @@ export const providersApi = {
         target.secret,
         editorSave,
       );
+      // 远端客户端重启提示与桌面端无关：远端视为没有本机 live 变更。
+      return { clientConfigChanged: false };
     }
     return await invoke("update_provider", {
       provider,
@@ -235,14 +242,10 @@ export const providersApi = {
     id: string,
     appId: AppId,
     target: ManagementTarget = { type: "local" },
-  ): Promise<boolean> {
+  ): Promise<ProviderMutationResult> {
     if (target.type === "remote") {
-      return await remoteApi.deleteProvider(
-        target.profile,
-        appId,
-        id,
-        target.secret,
-      );
+      await remoteApi.deleteProvider(target.profile, appId, id, target.secret);
+      return { clientConfigChanged: false };
     }
     return await invoke("delete_provider", { id, app: appId });
   },
@@ -252,7 +255,7 @@ export const providersApi = {
     return await invoke("get_unreadable_providers", { app: appId });
   },
 
-  /** Kimi「添加」：写进 config.toml 但不改默认模型（「切换」才改） */
+  /** 将供应商写入对应应用的 live 配置而不改默认模型（kimi、copilot、qoder：「添加」走这里，「切换」走 switch） */
   async addToLiveConfig(id: string, appId: AppId): Promise<boolean> {
     return await invoke("add_provider_to_live_config", { id, app: appId });
   },
@@ -405,6 +408,15 @@ export const providersApi = {
   ): Promise<UnlistenFn> {
     return await listen("provider-switched", (event) => {
       const payload = event.payload as ProviderSwitchEvent;
+      handler(payload);
+    });
+  },
+
+  async onOfficialCardsUpdated(
+    handler: (event: { appType: AppId }) => void,
+  ): Promise<UnlistenFn> {
+    return await listen("official-account-cards-updated", (event) => {
+      const payload = event.payload as { appType: AppId };
       handler(payload);
     });
   },

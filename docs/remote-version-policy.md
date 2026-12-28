@@ -8,11 +8,11 @@
 
 根目录 `release-identity.json` schema 2 是当前身份源：
 
-- 上游正式基线：`4.0.21`，精确 commit `c4db63c60d2a1ddcb4bd9f81152b9c6126413659`。
-- Remote 修订号：`1`。
-- **应用版本固定派生**：`${upstreamVersion}-remote.${remoteRevision}`，即 `4.0.21-remote.1`。`package.json`、Cargo.toml、Cargo.lock 的本包、tauri.conf.json 必须一致，不再独立选择安装数字。
-- 公开 tag：`remote-v4.0.21-r1`；UI：**4.0.21 · Remote r1**。
-- 同基线修复：`4.0.21-remote.2`；将来合入已发布官方 `v4.0.40` 后才可用 `4.0.40-remote.1`。本轮无上游合并。
+- 本文前段记录 v4.0.21 首发方案的历史背景；当前候选基线为官方 `v4.0.63`，精确 commit `8bd49eb5993e3e291353d111dc171e35b515ff4c`。
+- 当前候选 Remote 修订号：`1`。
+- **应用版本固定派生**：`${upstreamVersion}-remote.${remoteRevision}`，即 `4.0.63-remote.1`。`package.json`、Cargo.toml、Cargo.lock 的本包、tauri.conf.json 必须一致，不再独立选择安装数字。
+- 公开 tag：`remote-v4.0.63-r1`；UI：**4.0.63 · Remote r1**。
+- 本轮将正式基线从 `v4.0.52` 合并至 `v4.0.63`。如后续仅修复 fork、上游基线不变，则递增 Remote 修订号，例如 `4.0.63-remote.2`。
 
 SemVer 的 `-remote.N` 是 prerelease 语法，但 fork GitHub release 使用 `prerelease:false`，属于稳定发布通道。`+remote.N` 仅是 build metadata、不参与排序，禁止用作修订序列。也不抢占更大的 core 数字或新增裸 `v*` 兼容 tag。
 
@@ -25,14 +25,14 @@ SemVer 的 `-remote.N` 是 prerelease 语法，但 fork GitHub release 使用 `p
 
 只读 GitHub releases API 当前返回 7 项：以下六个桌面 stable release，加 `remote-helper-latest`（helper prerelease）。origin 的更早 v3 tags **不是当前公开 release 清单**，不能据此泛化豁免。
 
-| 旧 tag / 原始应用版本 | 精确发布 commit |
-| --- | --- |
-| v4.0.5 / 4.0.5 | e751681e645ea5398d17197b09eee1c3a5b0dcab |
-| v4.0.6 / 4.0.6 | 766f27f4cc6d1ba0ac612e5f5e15262fed5d8703 |
-| v4.0.7 / 4.0.7 | 218135f43d285b140a090ff2c961736c66cdaf85 |
-| v4.0.8 / 4.0.8 | 85bca82e3a7299dc65dd68018c21d2674db3e0b8 |
-| v4.0.9 / 4.0.9 | ec5b6931c4ad845a945fa6dcbe8fab3664259531 |
-| v4.1.0 / 4.1.0 | ed4353caf8536d8a7b902e799ff5f59c082178d5 |
+| 旧 tag / 原始应用版本 | 精确发布 commit                          |
+| --------------------- | ---------------------------------------- |
+| v4.0.5 / 4.0.5        | e751681e645ea5398d17197b09eee1c3a5b0dcab |
+| v4.0.6 / 4.0.6        | 766f27f4cc6d1ba0ac612e5f5e15262fed5d8703 |
+| v4.0.7 / 4.0.7        | 218135f43d285b140a090ff2c961736c66cdaf85 |
+| v4.0.8 / 4.0.8        | 85bca82e3a7299dc65dd68018c21d2674db3e0b8 |
+| v4.0.9 / 4.0.9        | ec5b6931c4ad845a945fa6dcbe8fab3664259531 |
+| v4.1.0 / 4.1.0        | ed4353caf8536d8a7b902e799ff5f59c082178d5 |
 
 `release-legacy-boundary.json` 保存此精确集合，验证器用 canonical JSON SHA-256 锁定。首次无新方案历史时，只允许 `remote-v4.0.21-r1 / 4.0.21-remote.1` 切换。之后必须归档该首次身份，新方案版本严格递增且同基线 revision 连续；不得重用首次豁免回退新方案历史。
 
@@ -43,7 +43,7 @@ SemVer 的 `-remote.N` 是 prerelease 语法，但 fork GitHub release 使用 `p
 <!-- contract-reviewed -->
 <!-- real-install-not-performed -->
 
-这是源码、配置、定向测试及下述 Linux x64 实际构建/原生查询证据的 **contract-reviewed**，不是“已实机安装 verified”。`manualClientMigration=manual-migration-approved`、`futureUpdaterContract=contract-reviewed`、`installerContract=contract-reviewed`；经发布候选审核批准，当前 `releaseReady=true`，但 `realInstallValidation=not-performed` 保持不变。最终仅发布 Windows/Linux；原 tag 同源的三个桌面平台已成功构建，发布汇总仍核对三份 updater 签名、摘要与发布链。macOS 已从当前及后续发行范围移除。`current.status=unreleased` 只表示准备时 release 尚未发布；ready 候选的 UI 不会因此永久显示“未发布”。将来实际完成安装验证时允许改为 `verified-with-evidence`，但必须提供当前 tag/应用版本对应的证据文档与验证标记；本次没有安装、启动应用或迁移用户数据库。
+这是源码、配置、定向测试及下述 Linux x64 实际构建/原生查询证据的 **contract-reviewed**，不是“已实机安装 verified”。`manualClientMigration=manual-migration-approved`、`futureUpdaterContract=contract-reviewed`、`installerContract=contract-reviewed`；当前 v4.0.63 合并候选 `releaseReady=false`；不得发布，但 `realInstallValidation=not-performed` 保持不变。最终仅发布 Windows/Linux；原 tag 同源的三个桌面平台已成功构建，发布汇总仍核对三份 updater 签名、摘要与发布链。macOS 已从当前及后续发行范围移除。`current.status=unreleased` 只表示准备时 release 尚未发布；ready 候选的 UI 不会因此永久显示“未发布”。将来实际完成安装验证时允许改为 `verified-with-evidence`，但必须提供当前 tag/应用版本对应的证据文档与验证标记；本次没有安装、启动应用或迁移用户数据库。
 
 ### 已安装数据与恢复路径逐项核对
 
@@ -58,13 +58,13 @@ SemVer 的 `-remote.N` 是 prerelease 语法，但 fork GitHub release 使用 `p
 
 真实 `pnpm-lock.yaml` 锁定 **@tauri-apps/cli 2.10.1**；只读获取其 crates.io 源码 Cargo.lock 确认 **tauri-bundler 2.8.1**。本工作区现有依赖 junction 的 CLI 2.8.1 是旧缓存，**不能作为发布打包证据**，CI 使用 frozen lock 安装 2.10.1。未修改其他 worktree 依赖。下述源码审查以 2.10.1/2.8.1 为准。只读来源为 crates.io `tauri-cli/2.10.1` 的 Cargo.lock（bundler checksum `f0406e4f78c2caa61e312c2f98d4f9e97f11d0e3de55ced8f10cb3e34517c249`）与 `tauri-bundler/2.8.1` 的 `windows/msi/mod.rs`、`macos/app.rs`、`linux/debian.rs`、`linux/rpm.rs`。
 
-| 平台/路径 | 审查结论与配置 | 未验证部分 |
-| --- | --- | --- |
-| Tauri updater 2.10.0 | 默认 `release.version > current_version`，使用 Rust SemVer；不依赖 GitHub prerelease 标志 | 正常/恢复 UI 的真实下载、重启与签名安装 |
-| Windows WiX | bundler `convert_version` 拒绝非数字 `remote.1`；显式 `bundle.windows.wix.version=4.0.21` 避开自动转换。系统 ProductVersion 与上游主数字相同，应用 SemVer 仍带 suffix。现模板 allow_downgrades 默认分支允许旧安装数值回退，另一分支 `AllowSameVersionUpgrades=yes`，支持同 core r2 覆盖契约 | MSI 实际安装/同数字覆盖未实机执行；不是新的独立安装序列 |
-| macOS（历史格式审查，已停止发行） | tag 创建时为兼容 bundler 默认 CFBundleVersion/ShortVersion 写完整 app version，设置 `macOS.bundleVersion=4.0.21`，现有 Info.plist 覆盖 ShortVersion 为 4.0.21。Tauri runtime/updater 的版本仍来自应用配置而非这两个 OS 显示字段 | 当前及后续不发布 macOS 包；这些保留配置不代表发行支持 |
-| Debian | Linux x64 实际构建的 `dpkg-deb -f` 确认 `Version: 4.0.21-remote.1`，原生 `dpkg --compare-versions` 排序 gate 已通过，见下方运行证据 | 实际安装、旧客户端迁移及 arm64 产物仍未由该 x64 运行验证 |
-| RPM | Linux x64 实际构建的 `rpm -qp` 确认 NAME=`cc-switch-remote`、VERSION=`4.0.21-remote.1`、RELEASE=`1`、ARCH=`x86_64`；原生 `rpm.vercmp` 排序 gate 已通过，不需要另设 Version/Release 映射 | 实际安装、旧客户端迁移及 arm64 产物仍未由该 x64 运行验证 |
+| 平台/路径                         | 审查结论与配置                                                                                                                                                                                                                                                                              | 未验证部分                                               |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Tauri updater 2.10.0              | 默认 `release.version > current_version`，使用 Rust SemVer；不依赖 GitHub prerelease 标志                                                                                                                                                                                                   | 正常/恢复 UI 的真实下载、重启与签名安装                  |
+| Windows WiX                       | bundler `convert_version` 拒绝非数字 `remote.1`；显式 `bundle.windows.wix.version=4.0.21` 避开自动转换。系统 ProductVersion 与上游主数字相同，应用 SemVer 仍带 suffix。现模板 allow_downgrades 默认分支允许旧安装数值回退，另一分支 `AllowSameVersionUpgrades=yes`，支持同 core r2 覆盖契约 | MSI 实际安装/同数字覆盖未实机执行；不是新的独立安装序列  |
+| macOS（历史格式审查，已停止发行） | tag 创建时为兼容 bundler 默认 CFBundleVersion/ShortVersion 写完整 app version，设置 `macOS.bundleVersion=4.0.21`，现有 Info.plist 覆盖 ShortVersion 为 4.0.21。Tauri runtime/updater 的版本仍来自应用配置而非这两个 OS 显示字段                                                             | 当前及后续不发布 macOS 包；这些保留配置不代表发行支持    |
+| Debian                            | Linux x64 实际构建的 `dpkg-deb -f` 确认 `Version: 4.0.21-remote.1`，原生 `dpkg --compare-versions` 排序 gate 已通过，见下方运行证据                                                                                                                                                         | 实际安装、旧客户端迁移及 arm64 产物仍未由该 x64 运行验证 |
+| RPM                               | Linux x64 实际构建的 `rpm -qp` 确认 NAME=`cc-switch-remote`、VERSION=`4.0.21-remote.1`、RELEASE=`1`、ARCH=`x86_64`；原生 `rpm.vercmp` 排序 gate 已通过，不需要另设 Version/Release 映射                                                                                                     | 实际安装、旧客户端迁移及 arm64 产物仍未由该 x64 运行验证 |
 
 `scripts/verify-linux-package-versions.mjs` 作为 Linux 构建后必经 gate：读取唯一 deb/rpm、要求实际 Version 与派生应用版本相同、调用 native rpm/dpkg 比较 r1→r2/新基线以及 legacy downgrade，输出日志证据。不安装、不修改系统数据库。Windows/macOS 数字包壳是格式适配，绝非恢复独立 `4.1.1` 序列。新 Remote revision 修改时，四份 app version 需随之派生；数字包壳仅随 upstreamVersion 改变。
 
@@ -84,7 +84,7 @@ SemVer 的 `-remote.N` 是 prerelease 语法，但 fork GitHub release 使用 `p
 - `release.yml` 只有 push 新 Remote tag 才发布，manual dispatch 仅构建验证；Linux native gate 也适用于正式构建。产物齐全、签名 key id/URL/identity snapshot 核对后才创建 release。
 - `release-maintenance.yml` 只维护指定已有发布，使用它的 identity 快照/日期/notes，不重复构建其他平台。`sync-release-notes.yml` 只修改 tag 对应 fork notes。
 - `helper-artifacts.yml` 会独立更新 `remote-helper-latest`，不是第二桌面发布；本次 Rust/Cargo 改动可触发 helper fan-out，需要主代理发布前解释和管理。
-- 不改上游官方版本规则、不合入 v4.0.40、不建新的裸 v* tag、不移动/改名任何旧 release。上游 tags 仍隔离在 remote namespace，不从 upstream 批量导入本 fork `refs/tags`。
+- 不改上游官方版本规则、不合入 v4.0.40、不建新的裸 v\* tag、不移动/改名任何旧 release。上游 tags 仍隔离在 remote namespace，不从 upstream 批量导入本 fork `refs/tags`。
 
 ## remote-v4.0.52-r1 发布核对
 
@@ -93,3 +93,7 @@ SemVer 的 `-remote.N` 是 prerelease 语法，但 fork GitHub release 使用 `p
 - 候选构建 49147776620 中 CLI 2.12.4 在打包 RPM 时拒绝版本号中的连字符。将打包 CLI 固定为上一正式版的 2.10.1，保留现行版本规则和 RPM、deb 原生版本核验。
 - 检查了旧版 r2 的关于页、数据库恢复页与手动发布页。恢复命令只要求 AppHandle，数据库不可用时跳过依赖 AppState 的代理读取。新版安装后调用重启流程。发布流水线以同一标签构建三个平台，上传前验证 latest.json 和签名。
 - 数据库版本 23 升至 31，回退必须恢复旧备份。开发版默认目录 .cc-switch-remote-dev、路径设置 app_paths.dev.json，正式版目录 .cc-switch-remote、路径设置 app_paths.json。本次核查覆盖源码、配置和隔离测试，未操作已安装客户端或真实服务器。实际安装验证仍为 not-performed。
+
+## v4.0.63 合并候选
+
+本次合并候选固定上游正式标签 `v4.0.63`，commit `8bd49eb5993e3e291353d111dc171e35b515ff4c`，派生版本为 `4.0.63-remote.1`，候选 tag 为 `remote-v4.0.63-r1`。它继承已发布的 `remote-v4.0.52-r1` 身份记录；在定向验证、远程边界和真实安装路径完成前，`releaseReady` 保持 `false`，不得打标签或发布。

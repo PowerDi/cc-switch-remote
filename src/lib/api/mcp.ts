@@ -3,6 +3,17 @@ import type { McpServer, McpServersMap, UnreadableEntry } from "@/types";
 import type { AppId } from "./types";
 import { remoteApi, type ManagementTarget } from "./remote";
 
+/** 还没纳入 CC Switch 的本机 MCP：名字和在哪些应用里找到（连接定义和凭据不出后端） */
+export interface UnmanagedMcpServer {
+  id: string;
+  apps: string[];
+}
+
+export interface McpDiscoveryResult {
+  servers: UnmanagedMcpServer[];
+  failedApps: string[];
+}
+
 export interface McpConnectivityResult {
   serverId: string;
   /** `authRequired`: the server answered 401 and wants the client's own sign-in. */
@@ -10,6 +21,9 @@ export interface McpConnectivityResult {
 }
 
 export const mcpApi = {
+  async scanUnmanaged(): Promise<McpDiscoveryResult> {
+    return await invoke("scan_unmanaged_mcp_servers");
+  },
   async startConnectivityChecks(
     serverIds: string[],
     onResult: (result: McpConnectivityResult) => void,
@@ -101,13 +115,15 @@ export const mcpApi = {
   /**
    * 从所有应用导入 MCP 服务器
    */
+  /** 不传 `ids` 导入全部；传了只导入这些名字（MCP 页勾选导入） */
   async importFromApps(
+    ids?: string[],
     target: ManagementTarget = { type: "local" },
   ): Promise<number> {
     if (target.type === "remote") {
       return await remoteApi.importMcpFromApps(target.profile, target.secret);
     }
-    return await invoke("import_mcp_from_apps");
+    return await invoke("import_mcp_from_apps", ids ? { ids } : undefined);
   },
 
   /**

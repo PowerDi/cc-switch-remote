@@ -20,6 +20,7 @@ const TARGET_SCOPED_SKILLS_COLLECTIONS = new Set([
   "unmanaged",
   "repos",
   "updates",
+  "missing",
 ]);
 
 const observedTargets = new WeakMap<

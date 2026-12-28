@@ -1,6 +1,3 @@
-import { toolEnvironmentApi } from "@/lib/api/toolEnvironment";
-import type { ManagementTarget } from "@/lib/api/remote";
-import { LOCAL_MANAGEMENT_TARGET } from "@/lib/managementTarget";
 import {
   useCallback,
   useEffect,
@@ -10,25 +7,77 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import type { ToolUpgradePreview } from "@/components/settings/ToolUpgradeConfirmDialog";
+import { getToolInstallSourceLabel } from "@/components/settings/ToolInstallRow";
 import { listen } from "@tauri-apps/api/event";
 import { toast } from "@/lib/toast";
 import { settingsApi } from "@/lib/api";
+import { toolEnvironmentApi } from "@/lib/api/toolEnvironment";
+import type { ManagementTarget } from "@/lib/api/remote";
+import {
+  getManagementTargetKey,
+  LOCAL_MANAGEMENT_TARGET,
+} from "@/lib/managementTarget";
 import type {
+  CliInstallationPolicy,
+  DesktopToolInstallation,
+  InstallMethod,
   NodeRequirementGap,
   ToolInstallation,
   ToolInstallationOverview,
   ToolInstallationReport,
+  ToolInstallationUpdate,
   ToolUninstallPlan,
+  ToolUpdatePlan,
 } from "@/lib/api/settings";
 import type { AppId } from "@/lib/api/types";
-import { extractErrorMessage } from "@/utils/errorUtils";
+import {
+  extractErrorMessage,
+  translateToolUninstallError,
+} from "@/utils/errorUtils";
 import { isWindows } from "@/lib/platform";
-import { isUpdateAvailable } from "@/lib/version";
+import { isUpdateAvailable, isPrereleaseVersion } from "@/lib/version";
 
 /**
  * 「应用」页的安装 / 升级 / 卸载逻辑。任务、确认队列和版本结果放在模块级的
  * store 里：离开页面也不中断，回来立刻恢复进度。
  */
+
+// Desktop Codex is listed separately from its independent CLI installations.
+export function useDesktopCliInstallations(
+  tool: string,
+  lastCheckedAt: number | null,
+  enabled: boolean,
+  target: ManagementTarget = LOCAL_MANAGEMENT_TARGET,
+) {
+  return useQuery({
+    queryKey: [
+      "desktop-cli-installations",
+      getManagementTargetKey(target),
+      tool,
+      lastCheckedAt,
+    ],
+    queryFn: async () =>
+      target.type === "local"
+        ? ((await settingsApi.probeToolInstallations([tool]))[0] ?? null)
+        : null,
+    enabled: enabled && target.type === "local",
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
+const UNSUPPORTED_CLI_POLICY: CliInstallationPolicy = {
+  supported: false,
+  bundled_available: false,
+  path: null,
+  disabled_paths: [],
+  disabled_real_paths: [],
+  selected_path: null,
+  selected_real_path: null,
+  selection: "unavailable",
+};
 
 export interface ToolVersion {
   name: string;
@@ -38,10 +87,34 @@ export interface ToolVersion {
   // 后端已定位到可执行文件但 --version 报错（装了却跑不起来）。直接读此字段，
   // 不要靠匹配 error 文案反推——避免前端与后端字符串硬耦合。
   installed_but_broken: boolean;
+  desktop_installation?: DesktopToolInstallation;
+  desktop_managed?: boolean;
   env_type: "windows" | "wsl" | "macos" | "linux" | "unknown";
   wsl_distro: string | null;
   // 有新版本、但这处安装用的 Node 达不到新版本的要求：不给升级，提示先升级 Node。
   update_blocked_by_node: NodeRequirementGap | null;
+  manual_update_only?: boolean;
+}
+
+/** A cached version can outlive the last accessible native installation.
+ * Keep the version visible, but require a retry until a path is available. */
+export function toolDetectionError(
+  info: ToolVersion | undefined,
+  overview: ToolInstallationOverview | undefined,
+  report?: ToolInstallationReport,
+): string | null {
+  if (info?.desktop_installation || info?.desktop_managed) return null;
+  if (!info?.version && !info?.installed_but_broken && info?.error)
+    return info.error;
+  if (
+    info?.env_type === "wsl" ||
+    overview?.is_wsl ||
+    overview?.desktop_installed ||
+    overview?.installs.length ||
+    report?.installs.length
+  )
+    return null;
+  return overview?.error ?? null;
 }
 
 export const TOOL_NAMES = [
@@ -82,11 +155,46 @@ export function npmBinCollisionPath(detail: string): string | null {
   return match?.[1] ?? null;
 }
 
+type ToolUpdatePlans = Partial<Record<ToolName, ToolUpdatePlan[]>>;
+
 interface PendingUpgrade {
   toolNames: ToolName[];
-  plans: ToolInstallationReport[];
+  plans: ToolUpgradePreview[];
+  updatePlans?: ToolUpdatePlans;
   fromBatchEntry: boolean;
   wslShellByTool: Record<string, WslShellPreference>;
+}
+
+export function availableInstallationUpdate(
+  entry: ToolInstallationUpdate | undefined,
+) {
+  if (
+    !entry?.installation.runnable ||
+    entry.update_blocked_by_node ||
+    entry.installation.source === "desktop" ||
+    entry.installation.source === "official"
+  ) {
+    return undefined;
+  }
+  return isUpdateAvailable(entry.installation.version, entry.latest_version)
+    ? (entry.plan ?? undefined)
+    : undefined;
+}
+
+function previewInstallationUpdate(
+  tool: ToolName,
+  installs: ToolInstallation[],
+  plan: ToolUpdatePlan,
+  targetVersion?: string | null,
+): ToolUpgradePreview {
+  return {
+    tool,
+    installs,
+    command: plan.command,
+    anchored: true,
+    update_plan: plan,
+    target_version: targetVersion,
+  };
 }
 
 export type WslShellPreference = {
@@ -124,136 +232,6 @@ export const ENV_BADGE_CONFIG: Record<
   },
 };
 
-const posixScriptInstallCommand = (url: string) =>
-  `bash -c 'tmp=$(mktemp) && curl -fsSL ${url} -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'`;
-
-const HERMES_WINDOWS_INSTALL_SCRIPT =
-  "irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1 | iex";
-
-const powershellEncodedCommand = (script: string): string => {
-  let binary = "";
-  for (let i = 0; i < script.length; i += 1) {
-    const code = script.charCodeAt(i);
-    binary += String.fromCharCode(code & 0xff, code >> 8);
-  }
-  return btoa(binary);
-};
-
-const HERMES_WINDOWS_INSTALL_COMMAND = `powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand ${powershellEncodedCommand(
-  HERMES_WINDOWS_INSTALL_SCRIPT,
-)}`;
-
-const MCODE_WINDOWS_INSTALL_COMMAND = `powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand ${powershellEncodedCommand(
-  "irm https://filecdn.minimax.chat/public/install.ps1 | iex",
-)}`;
-
-const KIMI_WINDOWS_INSTALL_COMMAND = `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${powershellEncodedCommand(
-  "irm https://code.kimi.com/kimi-code/install.ps1 | iex",
-)}`;
-
-const AGY_WINDOWS_INSTALL_COMMAND = `powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand ${powershellEncodedCommand(
-  "irm https://antigravity.google/cli/install.ps1 | iex",
-)}`;
-
-// 与后端 npm_install_command_for("claude") 保持一致：原生依赖和 postinstall 缺一不可，
-// 否则 bin/claude.exe 会保留文本占位文件，在 Windows 上报兼容性错误。
-const CLAUDE_NPM_INSTALL_COMMAND =
-  "npm i -g @anthropic-ai/claude-code@latest --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code";
-
-// 与后端 npm_install_command_for("mcode") 保持一致：npm 12 默认拦截依赖的 install
-// 脚本，不放行 better-sqlite3 时 SQLite 不可用。
-const MCODE_NPM_INSTALL_COMMAND =
-  'npm i -g @minimax-ai/code@latest --ignore-scripts=false --include=optional "--allow-scripts=@minimax-ai/code,better-sqlite3"';
-
-// 与后端 npm_install_command_for("opencode") 保持一致：postinstall 负责把平台二进制
-// 铺到 bin/opencode.exe，npm 12 拦截后只剩文本占位文件。
-const OPENCODE_NPM_INSTALL_COMMAND =
-  "npm i -g opencode-ai@latest --ignore-scripts=false --include=optional --allow-scripts=opencode-ai";
-
-// 与后端 npm_install_command_for("grok") 保持一致：postinstall 负责把平台二进制解到
-// ~/.grok/bin 并 relink，npm 12 拦截后升级会一直跑旧版。
-const GROK_NPM_INSTALL_COMMAND =
-  "npm i -g @xai-official/grok@latest --ignore-scripts=false --include=optional --allow-scripts=@xai-official/grok";
-
-const POSIX_ONE_CLICK_INSTALL_COMMANDS = `# Claude Code
-${posixScriptInstallCommand("https://claude.ai/install.sh")} || ${CLAUDE_NPM_INSTALL_COMMAND}
-# Codex
-npm i -g @openai/codex@latest
-# Gemini CLI
-npm i -g @google/gemini-cli@latest
-# Grok Build
-${GROK_NPM_INSTALL_COMMAND}
-# OpenCode
-${posixScriptInstallCommand("https://opencode.ai/install")} || ${OPENCODE_NPM_INSTALL_COMMAND}
-# OpenClaw
-npm i -g openclaw@latest
-# Hermes
-${posixScriptInstallCommand("https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh")}
-# Pi
-npm i -g @earendil-works/pi-coding-agent@latest
-# MiniMax Code
-${posixScriptInstallCommand("https://filecdn.minimax.chat/public/install.sh")} || ${MCODE_NPM_INSTALL_COMMAND}
-# DeepSeek Harness
-npm i -g @deepseek-ai/dsh@latest --engine-strict
-# Kimi Code
-${posixScriptInstallCommand("https://code.kimi.com/kimi-code/install.sh")}
-# Antigravity CLI
-${posixScriptInstallCommand("https://antigravity.google/cli/install.sh")}
-# Oh My Pi
-bun install -g @oh-my-pi/pi-coding-agent@latest
-# GitHub Copilot CLI
-npm i -g @github/copilot@latest
-# CodeBuddy
-npm i -g @tencent-ai/codebuddy-code@latest`;
-
-const WINDOWS_ONE_CLICK_INSTALL_COMMANDS = `# Claude Code
-${CLAUDE_NPM_INSTALL_COMMAND}
-# Codex
-npm i -g @openai/codex@latest
-# Gemini CLI
-npm i -g @google/gemini-cli@latest
-# Grok Build
-${GROK_NPM_INSTALL_COMMAND}
-# OpenCode
-${OPENCODE_NPM_INSTALL_COMMAND}
-# OpenClaw
-npm i -g openclaw@latest
-# Hermes
-${HERMES_WINDOWS_INSTALL_COMMAND}
-# Pi
-npm i -g @earendil-works/pi-coding-agent@latest
-# MiniMax Code
-${MCODE_WINDOWS_INSTALL_COMMAND}
-# DeepSeek Harness
-npm i -g @deepseek-ai/dsh@latest --engine-strict
-# Kimi Code
-${KIMI_WINDOWS_INSTALL_COMMAND}
-# Antigravity CLI
-${AGY_WINDOWS_INSTALL_COMMAND}
-# Oh My Pi
-bun install -g @oh-my-pi/pi-coding-agent@latest
-# GitHub Copilot CLI
-npm i -g @github/copilot@latest
-# CodeBuddy
-npm i -g @tencent-ai/codebuddy-code@latest`;
-
-/** 一键安装命令：Qoder CLI 只装设置里选的那个版本（和后端 `qoder_install_url` 一致）。 */
-export function installCommandsFor(qoderTool: QoderTool): string {
-  const base = isWindows()
-    ? WINDOWS_ONE_CLICK_INSTALL_COMMANDS
-    : POSIX_ONE_CLICK_INSTALL_COMMANDS;
-  const url =
-    qoderTool === "qodercn"
-      ? "https://static.qoder.com.cn/qoder-cli-cn/install"
-      : "https://qoder.com/install";
-  const command = isWindows()
-    ? `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${powershellEncodedCommand(
-        `$ErrorActionPreference = 'Stop'; $env:PSModulePath = "$PSHOME\\Modules;$env:PSModulePath"; irm ${url}.ps1 | iex`,
-      )}`
-    : posixScriptInstallCommand(qoderTool === "qodercn" ? `${url}.sh` : url);
-  return `${base}\n# ${TOOL_DISPLAY_NAMES[qoderTool]}\n${command}`;
-}
-
 /** 国际版 qoder、国内版 qodercn */
 export type QoderTool = "qoder" | "qodercn";
 
@@ -276,7 +254,7 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   agy: "Antigravity CLI",
   omp: "Oh My Pi",
   copilot: "GitHub Copilot CLI",
-  codebuddy: "CodeBuddy",
+  codebuddy: "CodeBuddy CLI",
   qoder: "Qoder CLI",
   qodercn: "Qoder CLI CN",
 };
@@ -285,6 +263,35 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
 // 对话框按工具名展示（避免在 JSX 里内联 cast、且每次渲染都新建闭包）。
 export function toolDisplayName(tool: string): string {
   return TOOL_DISPLAY_NAMES[tool as ToolName] ?? tool;
+}
+
+// Retry a failed batch independently. Accept only the requested tool's report
+// so a missing response cannot clear a previous diagnosis or supply an update plan.
+async function retryToolProbes(
+  tools: readonly ToolName[],
+  includeLatest = false,
+) {
+  const results = await Promise.allSettled(
+    tools.map((tool) =>
+      includeLatest
+        ? settingsApi.probeToolInstallations([tool], false, undefined, true)
+        : settingsApi.probeToolInstallations([tool]),
+    ),
+  );
+  return results.flatMap((result, index) =>
+    result.status === "fulfilled"
+      ? result.value.filter((report) => report.tool === tools[index])
+      : [],
+  );
+}
+
+function missingToolReports(
+  tools: readonly ToolName[],
+  reports: ToolInstallationReport[],
+) {
+  return tools.filter(
+    (tool) => !reports.some((report) => report.tool === tool),
+  );
 }
 
 export const TOOL_APP_IDS: Record<ToolName, AppId> = {
@@ -315,10 +322,6 @@ const TOOL_VERSIONS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 分钟
 const FAILED_TOOL_PROBE_TTL_MS = 30_000;
 const TOOL_PROBE_RETRY_DELAY_MS = 2_000;
 const EMPTY_TOOL_VERSIONS: ToolVersion[] = [];
-/**
- * 安装 / 升级 / 卸载的进度（后端 `tool-lifecycle-progress` 事件）。所有写入在后端
- * 串行执行，前面有别的工具在跑时先是 queued；轮到它后 running，并带命令最新一行输出。
- */
 export type ToolProgress =
   | { stage: "queued" }
   | { stage: "running"; startedAt: number; line?: string };
@@ -338,64 +341,158 @@ interface ToolManagementState {
   pendingUpgrades: readonly PendingUpgrade[];
   batchAction: ToolLifecycleAction | null;
   /** 每个工具的安装分布（路径、来源、多处安装），页面打开时探测一次 */
-  installReports: Partial<Record<ToolName, ToolInstallationOverview>> | null;
+  installReports: Partial<Record<ToolName, ToolInstallationReport>> | null;
+  installationReportsPending: boolean;
+  overviews: Partial<Record<ToolName, ToolInstallationOverview>> | null;
 }
-
-// 安装/升级不会随设置页卸载而结束。将任务、确认队列与版本结果一起保留在会话中，
-// 让新挂载的页面立即恢复进度，并收到原任务的完成结果。
 export function isDesktopManagedTool(
   toolName: string,
   reports: Partial<Record<ToolName, ToolInstallationOverview>> | null,
 ): boolean {
-  if (toolName !== "opencode") return false;
+  // 安装概览只枚举本机路径，WSL 里独立安装的那份不归桌面版管
+  if (toolName !== "opencode" || reports?.opencode?.is_wsl) return false;
   const installs = reports?.opencode?.installs ?? [];
   const defaultInstall =
     installs.find((install) => install.is_path_default) ?? installs[0];
   return defaultInstall?.source === "desktop";
 }
 
-// All asynchronous probes, retries and installation reports belong to one target.
-// Only the desktop instance outlives the page. Remote instances retain no global credentials.
+const isNodePackageManagerSource = (source?: string | null) =>
+  Boolean(source && ["npm", "pnpm", "bun", "yarn", "vite"].includes(source));
+
+// 进行中的后台检查或全量探测：同时或快速重挂打开「应用」页直接复用，不再重复起全量探测。
 function createToolManagement(
   target: ManagementTarget,
   supportedTools: readonly ToolName[],
 ) {
-  const api =
-    target.type === "local"
-      ? settingsApi
-      : {
-          getToolVersions: (
-            names: string[],
-            wsl?: Record<string, WslShellPreference>,
-          ) => toolEnvironmentApi.getToolVersions(names, wsl, target),
-          probeToolInstallations: (names: string[]) =>
-            toolEnvironmentApi.probeToolInstallations(names, target),
-          listToolInstallations: (names: string[]) =>
-            toolEnvironmentApi.listToolInstallations(names, target),
-          runToolLifecycleAction: (
-            names: string[],
-            action: ToolLifecycleAction,
-            wsl?: Record<string, WslShellPreference>,
-            plan?: ToolUninstallPlan,
-          ) =>
-            toolEnvironmentApi.runToolLifecycleAction(
-              names,
-              action,
-              wsl,
-              target,
-              plan,
-            ),
-        };
+  const api = {
+    getToolVersions: (
+      names: string[],
+      wsl?: Record<string, WslShellPreference>,
+    ) =>
+      target.type === "local"
+        ? settingsApi.getToolVersions(names, wsl)
+        : toolEnvironmentApi.getToolVersions(names, wsl, target),
+    probeToolInstallations: (
+      names: string[],
+      nativeOnly?: boolean,
+      installMethod?: InstallMethod,
+      includeLatest?: boolean,
+    ) => {
+      if (target.type !== "local") {
+        return toolEnvironmentApi.probeToolInstallations(names, target);
+      }
+      if (includeLatest !== undefined) {
+        return settingsApi.probeToolInstallations(
+          names,
+          nativeOnly,
+          installMethod,
+          includeLatest,
+        );
+      }
+      if (installMethod !== undefined) {
+        return settingsApi.probeToolInstallations(
+          names,
+          nativeOnly,
+          installMethod,
+        );
+      }
+      if (nativeOnly !== undefined) {
+        return settingsApi.probeToolInstallations(names, nativeOnly);
+      }
+      return settingsApi.probeToolInstallations(names);
+    },
+    listToolInstallations: (names: string[]) =>
+      target.type === "local"
+        ? settingsApi.listToolInstallations(names)
+        : toolEnvironmentApi.listToolInstallations(names, target),
+    getToolInstallationUpdates: (
+      tool: string,
+      path?: string,
+      includeLatest?: boolean,
+    ): Promise<ToolInstallationUpdate[]> =>
+      target.type === "local"
+        ? settingsApi.getToolInstallationUpdates(tool, path, includeLatest)
+        : Promise.resolve([]),
+    getToolInstallationReports: (tools: string[]) =>
+      target.type === "local"
+        ? typeof settingsApi.getToolInstallationReports === "function"
+          ? settingsApi.getToolInstallationReports(tools)
+          : Promise.resolve([])
+        : toolEnvironmentApi.probeToolInstallations(tools, target),
+    runToolLifecycleAction: (
+      tools: string[],
+      action: ToolLifecycleAction,
+      wsl?: Record<string, WslShellPreference>,
+      plan?: ToolUninstallPlan,
+      confirmedUpdate?: string,
+      installMethod?: InstallMethod,
+      updatePlan?: ToolUpdatePlan,
+    ) => {
+      if (target.type !== "local") {
+        return toolEnvironmentApi.runToolLifecycleAction(
+          tools,
+          action,
+          wsl,
+          target,
+          plan,
+        );
+      }
+      if (updatePlan !== undefined) {
+        return settingsApi.runToolLifecycleAction(
+          tools,
+          action,
+          wsl,
+          plan,
+          confirmedUpdate,
+          installMethod,
+          updatePlan,
+        );
+      }
+      if (installMethod !== undefined) {
+        return settingsApi.runToolLifecycleAction(
+          tools,
+          action,
+          wsl,
+          plan,
+          confirmedUpdate,
+          installMethod,
+        );
+      }
+      if (confirmedUpdate !== undefined) {
+        return settingsApi.runToolLifecycleAction(
+          tools,
+          action,
+          wsl,
+          plan,
+          confirmedUpdate,
+        );
+      }
+      if (plan !== undefined) {
+        return settingsApi.runToolLifecycleAction(tools, action, wsl, plan);
+      }
+      return settingsApi.runToolLifecycleAction(tools, action, wsl);
+    },
+  };
   let toolVersionRequestSequence = 0;
   // 全量安装清单扫描的在途请求：快速重挂与启动后台检查共用一次，强制重查另起一次。
   // 单工具重扫由 appliedToolInstallationRequests 按工具排序，迟到的旧报告不能覆盖新报告。
   let inflightInstallations: Promise<void> | null = null;
   // 是否已写入过一次覆盖全部工具的全量清单：单工具重扫只补一条，不能当成「已加载」。
   let installReportsComplete = false;
+  let inflightInstallationDetails: Promise<void> | null = null;
   const latestToolVersionRequests = new Map<string, number>();
   let toolInstallationRequestSequence = 0;
   const appliedToolInstallationRequests = new Map<string, number>();
+  const appliedToolOverviewRequests = new Map<string, number>();
 
+  /**
+   * 安装 / 升级 / 卸载的进度（后端 `tool-lifecycle-progress` 事件）。所有写入在后端
+   * 串行执行，前面有别的工具在跑时先是 queued；轮到它后 running，并带命令最新一行输出。
+   */
+
+  // 安装/升级不会随设置页卸载而结束。将任务、确认队列与版本结果一起保留在会话中，
+  // 让新挂载的页面立即恢复进度，并收到原任务的完成结果。
   let toolManagementState: ToolManagementState = {
     toolVersionsCache: null,
     failedToolProbes: new Map(),
@@ -405,6 +502,8 @@ function createToolManagement(
     pendingUpgrades: [],
     batchAction: null,
     installReports: null,
+    installationReportsPending: false,
+    overviews: null,
   };
   const toolManagementListeners = new Set<() => void>();
   const getToolManagementState = () => toolManagementState;
@@ -517,8 +616,48 @@ function createToolManagement(
     });
   }
 
-  function commitInstallReports(
+  function normalizeOverviewReport(
+    overview: ToolInstallationOverview | ToolInstallationReport,
+  ): ToolInstallationReport {
+    if ("is_conflict" in overview) {
+      return overview;
+    }
+    return {
+      tool: overview.tool,
+      installs: overview.installs.map((install) => ({
+        ...install,
+        version: null,
+        runnable: true,
+        error: null,
+      })),
+      is_conflict: false,
+      needs_confirmation: false,
+      command: "",
+      anchored: false,
+      unmanaged: false,
+    };
+  }
+
+  function commitToolOverviews(
     reports: ToolInstallationOverview[],
+    requestId: number,
+  ) {
+    const nextOverviews = { ...toolManagementState.overviews };
+    let overviewChanged = false;
+    for (const report of reports) {
+      if (requestId > (appliedToolOverviewRequests.get(report.tool) ?? 0)) {
+        appliedToolOverviewRequests.set(report.tool, requestId);
+        nextOverviews[report.tool as ToolName] = report;
+        overviewChanged = true;
+      }
+    }
+    if (overviewChanged) {
+      updateToolManagementState({ overviews: nextOverviews });
+    }
+  }
+
+  function commitInstallReports(
+    reports: Array<ToolInstallationOverview | ToolInstallationReport>,
     requestId: number,
   ) {
     const next = { ...toolManagementState.installReports };
@@ -527,7 +666,7 @@ function createToolManagement(
       // 独立排序且仅在提交时登记，避免迟到扫描覆盖新报告或失败请求阻断有效旧报告。
       if (requestId > (appliedToolInstallationRequests.get(report.tool) ?? 0)) {
         appliedToolInstallationRequests.set(report.tool, requestId);
-        next[report.tool as ToolName] = report;
+        next[report.tool as ToolName] = normalizeOverviewReport(report);
         changed = true;
       }
     }
@@ -535,10 +674,13 @@ function createToolManagement(
   }
 
   async function refreshToolInstallations(names: string[]) {
-    if (names.length === 0) return;
+    if (names.length === 0 || typeof api.listToolInstallations !== "function") {
+      return;
+    }
     const requestId = ++toolInstallationRequestSequence;
     try {
       const reports = await api.listToolInstallations([...new Set(names)]);
+      commitToolOverviews(reports, requestId);
       commitInstallReports(reports, requestId);
     } catch (error) {
       console.error("[useToolManagement] Installation check failed", error);
@@ -558,18 +700,26 @@ function createToolManagement(
       toolVersionsCache: cache,
       failedToolProbes,
       installReports,
+      overviews,
     } = toolManagementState;
     const failures = new Map(failedToolProbes);
     const installationsToRefresh: string[] = [];
     for (const tool of current) {
       const previous = failures.get(tool.name);
-      if (tool.version) {
+      const overview = overviews?.[tool.name as ToolName];
+      if (tool.version || tool.desktop_installation) {
         // 上一轮失败过、这次恢复了：安装信息可能也变了，顺手重扫。
-        if (previous) installationsToRefresh.push(tool.name);
+        if (previous || overview?.error) {
+          installationsToRefresh.push(tool.name);
+        }
         failures.delete(tool.name);
       } else {
         // 版本消失时重验缓存路径，外部卸载后不能一直用旧路径挡住安装入口。
-        if (installReports?.[tool.name as ToolName]?.installs.length) {
+        if (
+          installReports?.[tool.name as ToolName]?.installs.length ||
+          overview?.installs.length ||
+          overview?.error
+        ) {
           installationsToRefresh.push(tool.name);
         }
         failures.set(tool.name, {
@@ -595,13 +745,22 @@ function createToolManagement(
   // 安装分布：路径、来源（npm / 原生 / Homebrew…）、有没有多处安装。只在本机定位，不跑命令、
   // 不联网。快速重挂、启动时的后台检查和页面共用在途请求；「检查更新」强制重查。
   function loadInstallReports(options?: { force?: boolean }): Promise<void> {
-    if (!options?.force && installReportsComplete) return Promise.resolve();
     if (!options?.force && inflightInstallations) return inflightInstallations;
+    // Reopening the page should retry incomplete scans without replacing
+    // the detailed reports for tools whose last scan succeeded (#8396).
+    const names =
+      !options?.force && installReportsComplete
+        ? supportedTools.filter(
+            (tool) => toolManagementState.overviews?.[tool]?.error,
+          )
+        : [...supportedTools];
+    if (!names.length) return Promise.resolve();
     const requestId = ++toolInstallationRequestSequence;
     let load!: Promise<void>;
     load = (async () => {
       try {
-        const reports = await api.listToolInstallations([...supportedTools]);
+        const reports = await api.listToolInstallations(names);
+        commitToolOverviews(reports, requestId);
         commitInstallReports(reports, requestId);
         installReportsComplete = true;
       } catch (error) {
@@ -623,7 +782,6 @@ function createToolManagement(
    * OpenCode 命令行实际用的那处是 OpenCode Desktop 自带的：它随 Desktop 应用更新，
    * CC Switch 不给它升级（npm 升级只会另装一份），也不算进「全部更新」和侧栏圆点。
    */
-  // 进行中的后台检查或全量探测：同时或快速重挂打开「应用」页直接复用，不再重复起全量探测。
   let backgroundToolCheck: Promise<void> | null = null;
   let inflightToolVersionsLoad: Promise<void> | null = null;
   /**
@@ -692,11 +850,18 @@ function createToolManagement(
 
   /** 只读模块缓存里的安装分布与版本探测结果（不触发版本命令检查）。 */
   function useToolInstallState() {
-    const { installReports, toolVersionsCache } = useSyncExternalStore(
-      subscribeToolManagement,
-      getToolManagementState,
-    );
-    return { installReports, toolVersionsCache };
+    const {
+      installReports,
+      overviews,
+      toolVersionsCache,
+      pendingToolVersionRequests,
+    } = useSyncExternalStore(subscribeToolManagement, getToolManagementState);
+    return {
+      installReports,
+      overviews,
+      toolVersionsCache,
+      pendingToolVersionRequests,
+    };
   }
 
   /** 仅在本机定位 CLI 安装分布（不跑命令、不联网），供侧栏与应用配置页复用。 */
@@ -708,25 +873,30 @@ function createToolManagement(
   }
 
   /** 已检查过的命令行应用里有没有可升级的（不触发检查，只读缓存）。 */
-  function useToolUpdatesAvailable(): boolean {
-    const { toolVersionsCache, installReports } = useSyncExternalStore(
-      subscribeToolManagement,
-      getToolManagementState,
-    );
+  function useToolUpdatesAvailable(qoderTool: QoderTool = "qoder"): boolean {
+    const { toolVersionsCache, installReports, overviews } =
+      useSyncExternalStore(subscribeToolManagement, getToolManagementState);
     return (
       toolVersionsCache?.data.some(
         (tool) =>
-          !isDesktopManagedTool(tool.name, installReports) &&
+          !isOtherQoderEdition(tool.name as ToolName, qoderTool) &&
+          !isDesktopManagedTool(tool.name, overviews) &&
+          !toolDetectionError(
+            tool,
+            overviews?.[tool.name as ToolName],
+            installReports?.[tool.name as ToolName],
+          ) &&
+          !tool.desktop_managed &&
+          !installReports?.[tool.name as ToolName]?.unmanaged &&
           isUpdateAvailable(tool.version, tool.latest_version),
       ) ?? false
     );
   }
 
-  /**
-   * `qoderTool`：设置里选的 Qoder 版本对应的工具。另一个版本不在应用页显示，
-   * 批量升级和一键安装也不算它。
-   */
-  function useToolManagement(qoderTool: QoderTool = "qoder") {
+  function useToolManagement(
+    expanded: Partial<Record<ToolName, boolean>> = {},
+    qoderTool: QoderTool = "qoder",
+  ) {
     const { t } = useTranslation();
     const {
       toolVersionsCache,
@@ -736,11 +906,11 @@ function createToolManagement(
       toolProgress,
       pendingUpgrades,
       batchAction,
+      overviews,
       installReports,
+      installationReportsPending,
     } = useSyncExternalStore(subscribeToolManagement, getToolManagementState);
-    useEffect(() => {
-      if (target.type === "local") ensureToolProgressListener();
-    }, []);
+    useEffect(ensureToolProgressListener, []);
     const toolVersions = toolVersionsCache?.data ?? EMPTY_TOOL_VERSIONS;
     const pendingUpgrade = pendingUpgrades[0] ?? null;
     // 有缓存（哪怕已超期）就先展示旧值、初始不 loading；超期时由挂载副作用触发后台
@@ -779,20 +949,194 @@ function createToolManagement(
       return new Map(toolVersions.map((tool) => [tool.name, tool]));
     }, [toolVersions]);
 
-    const updatableToolNames = useMemo(
-      () =>
-        supportedTools.filter((toolName) => {
-          if (isOtherQoderEdition(toolName, qoderTool)) return false;
-          const tool = toolVersionByName.get(toolName);
-          return (
-            !busyTools.has(toolName) &&
-            !loadingTools[toolName] &&
-            !tool?.update_blocked_by_node &&
-            !isDesktopManagedTool(toolName, installReports) &&
-            isUpdateAvailable(tool?.version, tool?.latest_version)
-          );
+    const lastCheckedAt =
+      toolVersionsCache && toolVersionsCache.at > 0
+        ? toolVersionsCache.at
+        : null;
+    const desktopCodex = Boolean(
+      toolVersionByName.get("codex")?.desktop_installation,
+    );
+    const desktopCliReport = useDesktopCliInstallations(
+      "codex",
+      lastCheckedAt,
+      desktopCodex && !installReports?.codex,
+      target,
+    );
+    const installationInputs = supportedTools.map((tool) => {
+      const info = toolVersionByName.get(tool);
+      const report = installReports?.[tool];
+      const usesWsl = info?.env_type === "wsl";
+      const detectedInstalls = usesWsl
+        ? []
+        : (report?.installs ??
+          toolDiagnostics[tool] ??
+          (tool === "codex" && desktopCodex
+            ? desktopCliReport.data?.installs
+            : undefined));
+      const checkIndependentUpdates =
+        !usesWsl &&
+        (detectedInstalls?.filter(({ source }) => source !== "desktop")
+          .length ?? 0) >
+          (info?.desktop_installation ||
+          info?.desktop_managed ||
+          detectedInstalls?.some(({ source }) => source === "desktop")
+            ? 0
+            : 1);
+      // An npm-family prerelease copy can only update to an exact newer
+      // prerelease. The offline report cannot pin it, so fetch that plan even
+      // for a single copy.
+      const primary =
+        detectedInstalls?.find((copy) => copy.is_path_default) ??
+        (detectedInstalls?.length === 1 ? detectedInstalls[0] : undefined);
+      const pinPrerelease =
+        !usesWsl &&
+        !info?.manual_update_only &&
+        isNodePackageManagerSource(primary?.source) &&
+        isPrereleaseVersion(info?.version) &&
+        isPrereleaseVersion(info?.latest_version) &&
+        isUpdateAvailable(info?.version, info?.latest_version);
+      const checkLatest = checkIndependentUpdates || pinPrerelease;
+      return {
+        tool,
+        report,
+        usesWsl,
+        detectedInstalls,
+        detectionError: toolDetectionError(info, overviews?.[tool], report),
+        checkIndependentUpdates,
+        checkLatest,
+      };
+    });
+    const installationUpdates = useQueries({
+      queries: installationInputs.map(
+        ({ tool, detectedInstalls, usesWsl, checkLatest }) => ({
+          queryKey: [
+            "tool-installation-updates",
+            getManagementTargetKey(target),
+            tool,
+            lastCheckedAt,
+            checkLatest,
+            detectedInstalls?.map(({ path, version, runnable }) => [
+              path,
+              version,
+              runnable,
+            ]),
+          ],
+          queryFn: () =>
+            api.getToolInstallationUpdates(tool, undefined, checkLatest),
+          enabled:
+            !usesWsl &&
+            (Boolean(expanded[tool]) ||
+              (!isOtherQoderEdition(tool, qoderTool) && checkLatest)),
+          staleTime: 30_000,
+          retry: false,
         }),
-      [toolVersionByName, busyTools, loadingTools, installReports, qoderTool],
+      ),
+    });
+    const installationsByTool = Object.fromEntries(
+      installationInputs.map((input, index) => [
+        input.tool,
+        { ...input, updates: installationUpdates[index] },
+      ]),
+    ) as Record<
+      ToolName,
+      (typeof installationInputs)[number] & {
+        updates: (typeof installationUpdates)[number];
+      }
+    >;
+    const batchEntries = supportedTools.flatMap((tool) => {
+      const info = toolVersionByName.get(tool);
+      if (
+        isOtherQoderEdition(tool, qoderTool) ||
+        installationsByTool[tool].detectionError ||
+        busyTools.has(tool) ||
+        loadingTools[tool]
+      ) {
+        return [];
+      }
+      const { checkLatest, updates } = installationsByTool[tool];
+      const previews = checkLatest
+        ? (updates.data ?? []).flatMap((entry) => {
+            const plan = availableInstallationUpdate(entry);
+            return plan
+              ? [
+                  previewInstallationUpdate(
+                    tool,
+                    [entry.installation],
+                    plan,
+                    entry.latest_version,
+                  ),
+                ]
+              : [];
+          })
+        : [];
+      const nodeBlockedPrimary = updates.data?.some(
+        ({ installation, update_blocked_by_node }) =>
+          installation.is_path_default && update_blocked_by_node,
+      );
+      const { report, detectedInstalls } = installationsByTool[tool];
+      const primary =
+        detectedInstalls?.find((copy) => copy.is_path_default) ??
+        (detectedInstalls?.length === 1 ? detectedInstalls[0] : undefined);
+      const npmDefault =
+        isNodePackageManagerSource(report?.update_plan?.source) ||
+        isNodePackageManagerSource(primary?.source) ||
+        updates.data?.some(
+          ({ installation, plan }) =>
+            installation.is_path_default &&
+            isNodePackageManagerSource(plan?.source),
+        );
+      const prereleaseBlockedPrimary =
+        (isPrereleaseVersion(info?.latest_version) &&
+          (npmDefault || !report)) ||
+        updates.data?.some(
+          ({ installation, latest_version, plan }) =>
+            installation.is_path_default &&
+            !plan &&
+            isPrereleaseVersion(latest_version),
+        );
+      const canUpdatePrimary =
+        !prereleaseBlockedPrimary &&
+        !isDesktopManagedTool(tool, overviews) &&
+        !nodeBlockedPrimary &&
+        !info?.update_blocked_by_node &&
+        !info?.desktop_managed &&
+        !installReports?.[tool]?.unmanaged &&
+        !info?.manual_update_only &&
+        isUpdateAvailable(info?.version, info?.latest_version);
+      const primaryCovered = previews.some(({ installs, update_plan }) =>
+        installs.some(
+          (copy) => copy.is_path_default && copy.path === update_plan?.path,
+        ),
+      );
+      const updateCount =
+        previews.length + Number(canUpdatePrimary && !primaryCovered);
+      return updateCount
+        ? [
+            {
+              tool,
+              previews,
+              canUpdatePrimary: canUpdatePrimary && !primaryCovered,
+              updateCount,
+            },
+          ]
+        : [];
+    });
+    const updatableToolNames = batchEntries.map(({ tool }) => tool);
+    const updatableDefaultToolNames = batchEntries
+      .filter(({ canUpdatePrimary }) => canUpdatePrimary)
+      .map(({ tool }) => tool);
+    const batchPreviews = batchEntries.flatMap(({ previews }) => previews);
+    const updatableCount = batchEntries.reduce(
+      (count, { updateCount }) => count + updateCount,
+      0,
+    );
+    const checkingIndependentUpdates = Object.values(installationsByTool).some(
+      ({ tool, usesWsl, checkLatest, updates }) =>
+        !isOtherQoderEdition(tool, qoderTool) &&
+        ((checkLatest && updates.isFetching) ||
+          (installationReportsPending &&
+            !usesWsl &&
+            isPrereleaseVersion(toolVersionByName.get(tool)?.latest_version))),
     );
 
     const refreshToolVersions = useCallback(
@@ -945,12 +1289,43 @@ function createToolManagement(
     };
 
     const loadInstallations = useCallback(
-      (options?: { force?: boolean }) => loadInstallReports(options),
+      async (options?: { force?: boolean }) => {
+        const overview = loadInstallReports(options);
+        if (
+          typeof api.getToolInstallationReports === "function" &&
+          (options?.force ||
+            (!installReportsComplete && !inflightInstallationDetails))
+        ) {
+          const requestId = ++toolInstallationRequestSequence;
+          updateToolManagementState({ installationReportsPending: true });
+          let details!: Promise<void>;
+          details = api
+            .getToolInstallationReports([...supportedTools])
+            .then((reports) => {
+              commitInstallReports(reports, requestId);
+            })
+            .catch((error) =>
+              console.error(
+                "[useToolManagement] getToolInstallationReports failed",
+                error,
+              ),
+            )
+            .finally(() => {
+              if (inflightInstallationDetails === details) {
+                inflightInstallationDetails = null;
+                updateToolManagementState({
+                  installationReportsPending: false,
+                });
+              }
+            });
+          inflightInstallationDetails = details;
+        }
+        await Promise.all([overview, inflightInstallationDetails]);
+      },
       [],
     );
 
     useEffect(() => {
-      if (!supportedTools.length) return;
       void loadAllToolVersions();
       void loadInstallations();
       // Mount-only: loadAllToolVersions is intentionally excluded to avoid
@@ -1040,75 +1415,90 @@ function createToolManagement(
       ]);
     }, [loadAllToolVersions, loadInstallations]);
 
-    const handleCopyInstallCommands = useCallback(async () => {
-      try {
-        await navigator.clipboard.writeText(installCommandsFor(qoderTool));
-        toast.success(t("settings.installCommandsCopied"), {
-          closeButton: true,
-        });
-      } catch (error) {
-        console.error(
-          "[useToolManagement] Failed to copy install commands",
-          error,
-        );
-        toast.error(t("settings.installCommandsCopyFailed"));
-      }
-    }, [t, qoderTool]);
-
     // 升级后自动补诊单个工具：静默后台执行。有冲突写入结果；无冲突则清掉该工具可能残留
     // 的过期冲突展示（外部卸载/修复后冲突可能已消失，不清会一直显示旧列表）。不弹 toast、
     // 不报错打扰——与用户主动点的全量诊断区别对待。
-    const diagnoseToolSilently = useCallback(async (toolName: ToolName) => {
-      const requestId = ++toolInstallationRequestSequence;
-      try {
-        const [report] = await api.probeToolInstallations([toolName]);
-        // 没拿到报告代表状态未知，不能把它当成「没有其他安装」。
-        if (!report) return false;
-        // 同一份报告也是行上的路径 / 来源 / 「另有 N 处安装」：装完、升级完就刷新，
-        // 不用等手动「检查更新」
-        commitInstallReports([report], requestId);
-        setToolDiagnostics((prev) => {
-          if (report.is_conflict) {
-            return { ...prev, [toolName]: report.installs };
-          }
-          // 无冲突：清掉残留;无旧结果则返回同引用，避免无谓 re-render。
-          if (!(toolName in prev)) return prev;
-          const next = { ...prev };
-          delete next[toolName];
-          return next;
-        });
-        return true;
-      } catch (error) {
-        console.error(
-          `[useToolManagement] Auto-diagnose failed for ${toolName}`,
-          error,
-        );
-        return false;
-      }
-    }, []);
+    const diagnoseToolSilently = useCallback(
+      async (toolName: ToolName, installMethod?: InstallMethod) => {
+        const requestId = ++toolInstallationRequestSequence;
+        try {
+          const [report] = await (installMethod
+            ? api.probeToolInstallations([toolName], false, installMethod)
+            : api.probeToolInstallations([toolName]));
+          // 没拿到报告代表状态未知，不能把它当成「没有其他安装」。
+          if (!report) return false;
+          // 同一份报告也是行上的路径 / 来源 / 「另有 N 处安装」：装完、升级完就刷新，
+          // 不用等手动「检查更新」
+          commitInstallReports([report], requestId);
+          setToolDiagnostics((prev) => {
+            if (report.is_conflict) {
+              return { ...prev, [toolName]: report.installs };
+            }
+            // 无冲突：清掉残留;无旧结果则返回同引用，避免无谓 re-render。
+            if (!(toolName in prev)) return prev;
+            const next = { ...prev };
+            delete next[toolName];
+            return next;
+          });
+          return true;
+        } catch (error) {
+          console.error(
+            `[useToolManagement] Auto-diagnose failed for ${toolName}`,
+            error,
+          );
+          return false;
+        }
+      },
+      [],
+    );
 
-    // 顶部按钮：一次性诊断全部 6 个工具，有冲突的写入各自卡片，
-    // 全部无冲突时给一条 info toast。后端逐工具枚举所有安装并判定分歧。
+    // 只更新诊断成功的工具，检查不完整时不能提示「未发现安装冲突」。
     const handleDiagnoseAll = useCallback(async () => {
       setIsDiagnosingAll(true);
       const requestId = ++toolInstallationRequestSequence;
       try {
-        const reports = await api.probeToolInstallations([...supportedTools]);
+        const reports = await settingsApi
+          .probeToolInstallations([...supportedTools])
+          .catch((error) => {
+            console.error("[useToolManagement] Batch diagnosis failed", error);
+            return retryToolProbes(supportedTools);
+          });
+        const failed = missingToolReports(supportedTools, reports);
         const next: Partial<Record<ToolName, ToolInstallation[]>> = {};
         let conflicts = 0;
         for (const report of reports) {
-          if (report.is_conflict) {
-            next[report.tool as ToolName] = report.installs;
-            conflicts += 1;
+          const officialDesktop =
+            toolManagementState.toolVersionsCache?.data.some(
+              (version) =>
+                version.name === report.tool && version.desktop_installation,
+            );
+          if (report.is_conflict || officialDesktop) {
+            if (report.installs.length > 0) {
+              next[report.tool as ToolName] = report.installs;
+            }
+            if (report.is_conflict) conflicts += 1;
           }
         }
         commitInstallReports(reports, requestId);
-        setToolDiagnostics(next);
-        if (conflicts === 0) {
+        setToolDiagnostics((previous) => {
+          const updated = { ...next };
+          for (const tool of failed) {
+            if (previous[tool]) updated[tool] = previous[tool];
+          }
+          return updated;
+        });
+        if (failed.length) {
+          const notify = reports.length ? toast.warning : toast.error;
+          notify(t("settings.toolDiagnoseFailed"), {
+            description: failed.map(toolDisplayName).join("\n"),
+            closeButton: true,
+          });
+        } else if (conflicts === 0) {
           toast.info(t("settings.toolDiagnoseNoConflict"), {
             closeButton: true,
           });
-        } else {
+        }
+        if (conflicts > 0) {
           // 冲突列表在对应行里展开（AppsPage 看 toolDiagnostics 自动展开），这里只说一句
           toast.warning(
             t("settings.toolDiagnoseConflicts", { count: conflicts }),
@@ -1135,8 +1525,28 @@ function createToolManagement(
         action: ToolLifecycleAction,
         wslOverrides: Record<string, WslShellPreference>,
         uninstallPlan?: ToolUninstallPlan,
+        confirmedPlans: ToolUpgradePreview[] = [],
+        installMethod?: InstallMethod,
+        updatePlans?: ToolUpdatePlans,
       ) => {
-        const isBatch = toolNames.length > 1;
+        const actionError = (error: unknown) => {
+          const detail = extractErrorMessage(error) || String(error);
+          return detail === "CODEX_PLATFORM_PACKAGE_UNAVAILABLE"
+            ? t("appsPage.codexPlatformPackageUnavailable")
+            : detail;
+        };
+        const isBatch =
+          toolNames.length > 1 ||
+          Object.entries(updatePlans ?? {}).some(
+            ([tool, plans]) =>
+              plans.length +
+                Number(
+                  confirmedPlans.some(
+                    (preview) => preview.tool === tool && !preview.update_plan,
+                  ),
+                ) >
+              1,
+          );
 
         // 每个工具独立调用后端，一个失败不会中断其它工具。
         // soft=true 表示"命令成功执行但结果仍需用户介入"（版本没变/无法运行/卸载待核实），
@@ -1145,7 +1555,7 @@ function createToolManagement(
           toolName: ToolName;
           detail: string;
           soft: boolean;
-          kind?: "notRunnable" | "versionUnchanged";
+          kind?: "notRunnable" | "versionUnchanged" | "verificationIncomplete";
         }[] = [];
         let succeeded = 0;
 
@@ -1157,12 +1567,229 @@ function createToolManagement(
               const previousLatestVersion =
                 previousTool?.latest_version ?? null;
 
+              const nativeOnly = Boolean(
+                installMethod && previousTool?.env_type === "wsl",
+              );
+              const probeInstallCopies = async () => {
+                if (nativeOnly) {
+                  // Native install verification must not replace WSL row diagnostics.
+                  try {
+                    return (
+                      await api.probeToolInstallations(
+                        [toolName],
+                        true,
+                        installMethod,
+                      )
+                    )[0]?.installs;
+                  } catch {
+                    return undefined;
+                  }
+                }
+                return (await diagnoseToolSilently(toolName, installMethod))
+                  ? toolManagementState.installReports?.[toolName]?.installs
+                  : undefined;
+              };
+              const previousCopies =
+                action === "install" &&
+                (previousTool?.desktop_installation || installMethod)
+                  ? await probeInstallCopies()
+                  : undefined;
+
+              const confirmation =
+                action === "update"
+                  ? confirmedPlans.find((plan) => plan.tool === toolName)
+                      ?.confirmation_token
+                  : null;
+              const plans = updatePlans?.[toolName];
+              if (plans) {
+                // Run a separately confirmed default updater before secondary copies:
+                // changing a secondary version invalidates the default's snapshot token.
+                let earlierUpdateAttempted = false;
+                const defaultPreview = confirmedPlans.find(
+                  (preview) =>
+                    preview.tool === toolName && !preview.update_plan,
+                );
+                const defaultCopy =
+                  defaultPreview?.installs.find(
+                    (copy) => copy.is_path_default,
+                  ) ??
+                  (defaultPreview?.installs.length === 1
+                    ? defaultPreview.installs[0]
+                    : undefined);
+                if (
+                  defaultPreview &&
+                  (!defaultCopy ||
+                    !defaultPreview.anchored ||
+                    !defaultPreview.confirmation_token ||
+                    !defaultPreview.installs.length)
+                ) {
+                  failures.push({
+                    toolName,
+                    detail: t("appsPage.installVerificationIncomplete"),
+                    soft: true,
+                    kind: "verificationIncomplete",
+                  });
+                } else if (defaultPreview) {
+                  earlierUpdateAttempted = true;
+                  try {
+                    await api.runToolLifecycleAction(
+                      [toolName],
+                      action,
+                      wslOverrides,
+                      undefined,
+                      defaultPreview.confirmation_token ?? undefined,
+                    );
+                    const read = await diagnoseToolSilently(toolName);
+                    const updated = read
+                      ? toolManagementState.installReports?.[
+                          toolName
+                        ]?.installs.find(
+                          (copy) => copy.path === defaultCopy?.path,
+                        )
+                      : undefined;
+                    if (!updated?.runnable || !updated.version) {
+                      failures.push({
+                        toolName,
+                        detail:
+                          updated?.error ||
+                          (updated
+                            ? t("settings.toolNotRunnable")
+                            : t("appsPage.installUpdateUnverified", {
+                                path: defaultCopy?.path,
+                              })),
+                        soft: true,
+                        kind: updated
+                          ? "notRunnable"
+                          : "verificationIncomplete",
+                      });
+                    } else if (updated.version === defaultCopy?.version) {
+                      failures.push({
+                        toolName,
+                        detail: t("settings.toolActionVersionUnchanged", {
+                          version: updated?.version ?? previousVersion,
+                          latest: previousLatestVersion,
+                        }),
+                        soft: true,
+                        kind: "versionUnchanged",
+                      });
+                    } else succeeded += 1;
+                  } catch (error) {
+                    failures.push({
+                      toolName,
+                      detail: actionError(error),
+                      soft: false,
+                    });
+                  }
+                }
+                // The lifecycle lock is per tool. Run its confirmed copies in order.
+                for (const plan of plans) {
+                  try {
+                    const target = confirmedPlans.find(
+                      (preview) => preview.update_plan === plan,
+                    )?.target_version;
+                    if (
+                      earlierUpdateAttempted &&
+                      target &&
+                      (await diagnoseToolSilently(toolName))
+                    ) {
+                      const current = toolManagementState.installReports?.[
+                        toolName
+                      ]?.installs.find(
+                        (copy) => copy.real_path === plan.real_path,
+                      );
+                      if (current?.runnable && current.version === target) {
+                        succeeded += 1;
+                        continue;
+                      }
+                    }
+                    earlierUpdateAttempted = true;
+                    await api.runToolLifecycleAction(
+                      [toolName],
+                      action,
+                      wslOverrides,
+                      undefined,
+                      undefined,
+                      undefined,
+                      plan,
+                    );
+                    const read = await diagnoseToolSilently(toolName);
+                    const copy = read
+                      ? toolManagementState.installReports?.[
+                          toolName
+                        ]?.installs.find(
+                          (install) => install.path === plan.path,
+                        )
+                      : undefined;
+                    if (!copy?.runnable || !copy.version) {
+                      failures.push({
+                        toolName,
+                        detail:
+                          copy?.error ||
+                          t("appsPage.installUpdateUnverified", {
+                            path: plan.path,
+                          }),
+                        soft: true,
+                        kind: "notRunnable",
+                      });
+                    } else if (
+                      plan.target_version &&
+                      copy.version !== plan.target_version
+                    ) {
+                      failures.push({
+                        toolName,
+                        detail: t("appsPage.installUpdateUnverified", {
+                          path: plan.path,
+                        }),
+                        soft: true,
+                        kind: "verificationIncomplete",
+                      });
+                    } else if (copy.version === plan.version) {
+                      failures.push({
+                        toolName,
+                        detail: t("appsPage.installVersionUnchanged", {
+                          path: copy.path,
+                          version: copy.version,
+                        }),
+                        soft: true,
+                        kind: "versionUnchanged",
+                      });
+                    } else {
+                      succeeded += 1;
+                    }
+                  } catch (error) {
+                    failures.push({
+                      toolName,
+                      detail: `${plan.path}: ${actionError(error)}`,
+                      soft: false,
+                    });
+                  }
+                }
+                await refreshToolVersions([toolName], wslOverrides);
+                return;
+              }
               if (action === "uninstall") {
                 await api.runToolLifecycleAction(
                   [toolName],
                   action,
                   wslOverrides,
                   uninstallPlan,
+                );
+              } else if (installMethod) {
+                await api.runToolLifecycleAction(
+                  [toolName],
+                  action,
+                  wslOverrides,
+                  undefined,
+                  undefined,
+                  installMethod,
+                );
+              } else if (confirmation) {
+                await api.runToolLifecycleAction(
+                  [toolName],
+                  action,
+                  wslOverrides,
+                  undefined,
+                  confirmation ?? undefined,
                 );
               } else {
                 await api.runToolLifecycleAction(
@@ -1171,26 +1798,147 @@ function createToolManagement(
                   wslOverrides,
                 );
               }
-              if (action === "uninstall") {
-                appliedToolInstallationRequests.set(
-                  toolName,
-                  ++toolInstallationRequestSequence,
-                );
+              if (
+                (action === "install" || action === "uninstall") &&
+                !nativeOnly
+              ) {
+                // Adding or removing a copy can change which executable the shell selects.
+                const seq = ++toolInstallationRequestSequence;
+                appliedToolInstallationRequests.set(toolName, seq);
+                appliedToolOverviewRequests.set(toolName, seq);
                 const nextReports = { ...toolManagementState.installReports };
+                const nextOverviews = { ...toolManagementState.overviews };
                 delete nextReports[toolName];
-                updateToolManagementState({ installReports: nextReports });
+                delete nextOverviews[toolName];
+                updateToolManagementState({
+                  installReports: nextReports,
+                  overviews: nextOverviews,
+                });
                 setToolDiagnostics((prev) => {
                   const next = { ...prev };
                   delete next[toolName];
                   return next;
                 });
+                await refreshToolInstallations([toolName]);
               }
+              const installedCopies =
+                action === "install" ? await probeInstallCopies() : undefined;
               // 静默执行真正结束后刷新该工具版本，卡片立即反映结果。
               const refreshed = await refreshToolVersions(
                 [toolName],
                 wslOverrides,
               );
               const tool = refreshed.find((t) => t.name === toolName);
+              if (action === "install") {
+                const copies = installedCopies;
+                if (tool?.desktop_installation || installMethod) {
+                  const runnableCopies = copies?.filter(
+                    (install) =>
+                      install.source !== "desktop" &&
+                      install.source !== "official" &&
+                      install.runnable &&
+                      install.version &&
+                      (toolName !== "opencode" ||
+                        !installMethod ||
+                        /^v?([2-9]|\d{2,})(?:\.|$)/i.test(
+                          install.version.trim(),
+                        )),
+                  );
+                  const source = installMethod?.startsWith("npm-")
+                    ? "npm"
+                    : installMethod === "pnpm-build"
+                      ? "pnpm"
+                      : installMethod === "cmd"
+                        ? "powershell"
+                        : installMethod;
+                  const verifiedCopies = runnableCopies?.filter(
+                    (copy) =>
+                      !source ||
+                      copy.source === source ||
+                      (toolName === "openclaw" &&
+                        (installMethod === "curl" ||
+                          installMethod === "powershell") &&
+                        copy.source === "npm"),
+                  );
+                  const changedCopy =
+                    previousCopies &&
+                    verifiedCopies?.find(
+                      (install) =>
+                        !previousCopies.some(
+                          (previous) =>
+                            previous.runnable &&
+                            previous.version === install.version &&
+                            (!install.is_path_default ||
+                              previous.is_path_default) &&
+                            (previous.path === install.path ||
+                              Boolean(
+                                install.real_path &&
+                                  previous.real_path === install.real_path,
+                              )),
+                        ),
+                    );
+                  if (changedCopy) {
+                    succeeded += 1;
+                    return;
+                  }
+                  const unclassifiedCopy =
+                    previousCopies &&
+                    installMethod &&
+                    runnableCopies?.find(
+                      (copy) =>
+                        (["system", "unknown"].includes(copy.source) ||
+                          (installMethod === "yarn" && copy.source === "npm") ||
+                          (installMethod.startsWith("npm") &&
+                            ["nvm", "fnm", "mise", "volta"].includes(
+                              copy.source,
+                            ))) &&
+                        !previousCopies.some(
+                          (previous) =>
+                            previous.path === copy.path &&
+                            previous.version === copy.version &&
+                            previous.runnable,
+                        ),
+                    );
+                  if (unclassifiedCopy) {
+                    // Discovery does not identify every installer. A new runnable CLI
+                    // confirms installation, while its channel still needs verification.
+                    toast.info(
+                      t("appsPage.installSourceUnverified", {
+                        path: unclassifiedCopy.path,
+                      }),
+                      { closeButton: true },
+                    );
+                    succeeded += 1;
+                    return;
+                  }
+                  const existingCopy = verifiedCopies?.[0];
+                  if (existingCopy) {
+                    failures.push({
+                      toolName,
+                      detail: previousCopies
+                        ? t("appsPage.installVersionUnchanged", {
+                            path: existingCopy.path,
+                            version: existingCopy.version,
+                          })
+                        : existingCopy.path,
+                      soft: true,
+                      kind: previousCopies
+                        ? "versionUnchanged"
+                        : "verificationIncomplete",
+                    });
+                    return;
+                  }
+                  if (installMethod) {
+                    failures.push({
+                      toolName,
+                      detail: t("settings.toolActionInstalledNotRunnable"),
+                      soft: true,
+                      kind: "verificationIncomplete",
+                    });
+                    return;
+                  }
+                }
+              }
               if (action === "uninstall") {
                 const diagnosed = await diagnoseToolSilently(toolName);
                 const warnings: string[] = [];
@@ -1203,9 +1951,36 @@ function createToolManagement(
                 ) {
                   warnings.push(t("settings.toolUninstallHermesWindowsHint"));
                 }
-                if (tool?.version || tool?.installed_but_broken) {
+                const installedCopies = diagnosed
+                  ? (toolManagementState.installReports?.[toolName]?.installs ??
+                    [])
+                  : [];
+                const desktop = tool?.desktop_installation;
+                const remaining = installedCopies
+                  .filter((copy) => !desktop || copy.source !== "desktop")
+                  .map((copy) => {
+                    const source =
+                      copy.source === "desktop"
+                        ? t("appsPage.desktopInstallation")
+                        : (getToolInstallSourceLabel(copy.source) ??
+                          t("appsPage.installSourceUnknown"));
+                    return [source, copy.version].filter(Boolean).join(" ");
+                  });
+                if (desktop) {
+                  remaining.unshift(
+                    ["Official", desktop.version].filter(Boolean).join(" "),
+                  );
+                }
+                if (
+                  remaining.length ||
+                  tool?.version ||
+                  tool?.installed_but_broken
+                ) {
                   toast.info(t("settings.toolUninstallRemaining"), {
-                    description: TOOL_DISPLAY_NAMES[toolName],
+                    description: [
+                      TOOL_DISPLAY_NAMES[toolName],
+                      ...remaining,
+                    ].join("\n"),
                     closeButton: true,
                   });
                 }
@@ -1262,11 +2037,12 @@ function createToolManagement(
                   soft: true,
                   kind: "notRunnable",
                 });
-                // 装了却跑不起来同样可能源于多处安装，自动诊断帮用户定位。
-                void diagnoseToolSilently(toolName);
+                if (action === "update") {
+                  void diagnoseToolSilently(toolName);
+                }
               }
             } catch (error) {
-              const detail = extractErrorMessage(error) || String(error);
+              const detail = actionError(error);
               if (detail === "TOOL_ACTION_IN_PROGRESS") {
                 toast.info(t("settings.toolActionInProgress"), {
                   description: t("settings.toolActionInProgressDetail", {
@@ -1281,13 +2057,17 @@ function createToolManagement(
                 error,
               );
               const collisionPath = npmBinCollisionPath(detail);
+              const uninstallError =
+                action === "uninstall"
+                  ? translateToolUninstallError(detail, t)
+                  : "";
               failures.push({
                 toolName,
                 detail: collisionPath
                   ? t("settings.toolActionBinCollision", {
                       path: collisionPath,
                     })
-                  : detail,
+                  : uninstallError || detail,
                 soft: false,
               });
             } finally {
@@ -1335,15 +2115,21 @@ function createToolManagement(
           failures.length > 0 &&
           failures.every((f) => f.soft && f.kind === "versionUnchanged");
 
+        const verificationIncomplete = failures.some(
+          (failure) => failure.kind === "verificationIncomplete",
+        );
+
         if (succeeded === 0 && hardFailures.length === 0) {
           // 命令均成功执行、但结果需要用户介入（版本没变 / 无法运行 / 卸载待核实）
           // → 降级为 warning 并解释原因。
           toast.warning(
             action === "uninstall"
               ? t("settings.toolUninstallWarningTitle")
-              : allSoftVersionUnchanged
-                ? t("settings.toolActionVersionUnchangedTitle")
-                : t("settings.toolActionInstalledNotRunnable"),
+              : verificationIncomplete
+                ? t("appsPage.installVerificationIncomplete")
+                : allSoftVersionUnchanged
+                  ? t("settings.toolActionVersionUnchangedTitle")
+                  : t("settings.toolActionInstalledNotRunnable"),
             {
               description: failureDescription || undefined,
               closeButton: true,
@@ -1390,13 +2176,13 @@ function createToolManagement(
         options?: {
           fromBatchEntry?: boolean;
           uninstallPlan?: ToolUninstallPlan;
+          installMethod?: InstallMethod;
+          selectedPreviews?: ToolUpgradePreview[];
+          defaultTools?: ToolName[];
         },
       ) => {
-        if (target.type === "remote" && action === "uninstall") return;
         const toolNames = requestedTools.filter(
-          (name) =>
-            supportedTools.includes(name) &&
-            !toolManagementState.busyTools.has(name),
+          (name) => !toolManagementState.busyTools.has(name),
         );
         if (toolNames.length === 0) return;
         // 确认可能发生在重新挂载的页面，执行与结果刷新均使用提交时的参数快照。
@@ -1427,22 +2213,98 @@ function createToolManagement(
               action,
               wslOverrides,
               options?.uninstallPlan,
+              [],
+              options?.installMethod,
             );
             return;
           }
-          let reports: ToolInstallationReport[];
+          const selectedPreviews = (options?.selectedPreviews ?? []).filter(
+            ({ tool }) => toolNames.some((name) => name === tool),
+          );
+          const unplannedTools = toolNames.filter((tool) => {
+            if (!selectedPreviews.some((preview) => preview.tool === tool))
+              return true;
+            return (
+              fromBatchEntry && Boolean(options?.defaultTools?.includes(tool))
+            );
+          });
+          let reports: ToolInstallationReport[] = [];
           try {
-            reports = await api.probeToolInstallations(toolNames);
+            if (unplannedTools.length) {
+              reports = await api.probeToolInstallations(
+                unplannedTools,
+                false,
+                undefined,
+                true,
+              );
+            }
           } catch (error) {
-            // 探测失败不应阻断升级：退回直接执行（等同旧行为）。
             console.error(
               "[useToolManagement] probeToolInstallations failed",
               error,
             );
-            toolsToRelease = [];
-            await executeRun(toolNames, action, wslOverrides);
-            return;
+            if (fromBatchEntry && unplannedTools.length > 1) {
+              reports = await retryToolProbes(unplannedTools, true);
+            } else if (!fromBatchEntry) {
+              const hasMultipleCopies = unplannedTools.some(
+                (tool) =>
+                  (toolManagementState.installReports?.[tool]?.installs
+                    .length ?? 0) > 1,
+              );
+              if (hasMultipleCopies) {
+                toast.warning(t("settings.toolDiagnoseFailed"), {
+                  description: extractErrorMessage(error) || undefined,
+                  closeButton: true,
+                });
+              } else {
+                toolsToRelease = [];
+                await executeRun(toolNames, action, wslOverrides);
+              }
+              return;
+            }
           }
+          if (target.type === "remote") {
+            reports = reports.map((report) => ({
+              ...report,
+              update_plan: undefined,
+              confirmation_token: undefined,
+            }));
+          }
+          const failedChecks = fromBatchEntry
+            ? missingToolReports(unplannedTools, reports)
+            : [];
+          if (failedChecks.length) {
+            toast.warning(t("settings.toolDiagnoseFailed"), {
+              description: failedChecks.map(toolDisplayName).join("\n"),
+              closeButton: true,
+            });
+          }
+          const rejectedDefaults = reports
+            .filter(
+              (report) =>
+                isNodePackageManagerSource(report.update_plan?.source) &&
+                isPrereleaseVersion(
+                  toolVersionByName.get(report.tool)?.latest_version,
+                ),
+            )
+            .map((report) => report.tool);
+          if (rejectedDefaults.length) {
+            toast.warning(t("appsPage.installPrereleaseUpdate"));
+          }
+          // Do not preview or execute the default twice when a selected plan covers it.
+          reports = reports.filter((report) => {
+            if (rejectedDefaults.includes(report.tool)) return false;
+            const target =
+              report.update_plan?.path ??
+              report.installs.find((copy) => copy.is_path_default)?.path ??
+              report.installs[0]?.path;
+            return !selectedPreviews.some(
+              (preview) =>
+                preview.tool === report.tool &&
+                preview.update_plan?.path === target &&
+                target !== undefined,
+            );
+          });
           // 认不出安装渠道的原生安装（winget / Scoop / 手动下载的二进制等）不执行升级：
           // 退回 npm 只会另装一份 npm 版（#7650）。跳过并提示用原安装方式升级，其余照常。
           const unmanaged = reports.filter((r) => r.unmanaged);
@@ -1464,17 +2326,53 @@ function createToolManagement(
             });
           }
           const runnableTools = toolNames.filter(
-            (name) => !unmanaged.some((r) => r.tool === name),
+            (name) =>
+              (!rejectedDefaults.includes(name) &&
+                !failedChecks.includes(name) &&
+                !unmanaged.some((r) => r.tool === name)) ||
+              selectedPreviews.some((preview) => preview.tool === name),
           );
           if (runnableTools.length === 0) return;
           toolsToRelease = toolNames.filter(
             (name) => !runnableTools.includes(name),
           );
-          const needConfirm = reports.filter(
-            (r) => r.needs_confirmation && !r.unmanaged,
+          const eligibleReports = reports.filter(
+            (report) =>
+              !report.unmanaged &&
+              runnableTools.some((tool) => tool === report.tool),
           );
-          if (needConfirm.length === 0) {
-            await executeRun(runnableTools, action, wslOverrides);
+          const needsConfirmation =
+            selectedPreviews.length > 0 ||
+            eligibleReports.some(
+              ({ needs_confirmation }) => needs_confirmation,
+            );
+          // Once a batch requires confirmation, the preview describes the entire batch.
+          const confirmationPreviews = needsConfirmation
+            ? [...eligibleReports, ...selectedPreviews]
+            : [];
+          const updatePlans: ToolUpdatePlans = {};
+          for (const tool of runnableTools) {
+            const selected = selectedPreviews.flatMap((preview) =>
+              preview.tool === tool && preview.update_plan
+                ? [preview.update_plan]
+                : [],
+            );
+            const planned = reports.find(
+              (report) => report.tool === tool,
+            )?.update_plan;
+            const plans = [...(planned ? [planned] : []), ...selected];
+            if (plans.length) updatePlans[tool] = plans;
+          }
+          if (!needsConfirmation) {
+            await executeRun(
+              runnableTools,
+              action,
+              wslOverrides,
+              undefined,
+              [],
+              undefined,
+              updatePlans,
+            );
             return;
           }
           // 并发探测的确认按到达顺序排队，切页后也能继续确认或取消。
@@ -1483,7 +2381,8 @@ function createToolManagement(
               ...toolManagementState.pendingUpgrades,
               {
                 toolNames: runnableTools,
-                plans: needConfirm,
+                plans: confirmationPreviews,
+                updatePlans,
                 fromBatchEntry,
                 wslShellByTool: wslOverrides,
               },
@@ -1499,6 +2398,27 @@ function createToolManagement(
       [executeRun, releaseTools, t, wslShellByTool],
     );
 
+    const handleSelectInstallUpdate = useCallback(
+      (tool: ToolName, installs: ToolInstallation[], plan: ToolUpdatePlan) => {
+        if (plan.tool !== tool || toolManagementState.busyTools.has(tool))
+          return;
+        updateToolManagementState({
+          busyTools: new Map(toolManagementState.busyTools).set(tool, "update"),
+          pendingUpgrades: [
+            ...toolManagementState.pendingUpgrades,
+            {
+              toolNames: [tool],
+              plans: [previewInstallationUpdate(tool, installs, plan)],
+              updatePlans: { [tool]: [plan] },
+              fromBatchEntry: false,
+              wslShellByTool: wslShellByTool,
+            },
+          ],
+        });
+      },
+      [wslShellByTool],
+    );
+
     const handleConfirmUpgrade = useCallback(() => {
       if (
         !pendingUpgrade ||
@@ -1510,13 +2430,23 @@ function createToolManagement(
       });
       const {
         toolNames,
+        plans,
         fromBatchEntry,
         wslShellByTool: wslOverrides,
+        updatePlans,
       } = pendingUpgrade;
       if (fromBatchEntry) {
         updateToolManagementState({ batchAction: "update" });
       }
-      void executeRun(toolNames, "update", wslOverrides).finally(() => {
+      void executeRun(
+        toolNames,
+        "update",
+        wslOverrides,
+        undefined,
+        plans,
+        undefined,
+        updatePlans,
+      ).finally(() => {
         if (fromBatchEntry) {
           updateToolManagementState({ batchAction: null });
         }
@@ -1537,15 +2467,12 @@ function createToolManagement(
 
     // 全量刷新和诊断仍等待升级结束；各工具的操作只受自身忙碌状态影响。
     const isAnyBusy = busyTools.size > 0;
-    // 最近一次全量检查完成的时刻；0 表示还没完整查过一次
-    const lastCheckedAt =
-      toolVersionsCache && toolVersionsCache.at > 0
-        ? toolVersionsCache.at
-        : null;
 
     return {
       toolVersionByName,
+      overviews,
       installReports,
+      pendingToolVersionRequests,
       isLoadingTools,
       loadingTools,
       busyTools,
@@ -1553,6 +2480,11 @@ function createToolManagement(
       batchAction,
       pendingUpgrade,
       updatableToolNames,
+      updatableCount,
+      batchPreviews,
+      updatableDefaultToolNames,
+      checkingIndependentUpdates,
+      installationsByTool,
       toolDiagnostics,
       isDiagnosingAll,
       isAnyBusy,
@@ -1567,9 +2499,25 @@ function createToolManagement(
       handleToolShellFlagChange,
       handleDiagnoseAll,
       handleRunToolAction,
+      handleSelectInstallUpdate,
       handleConfirmUpgrade,
       handleCancelUpgrade,
-      handleCopyInstallCommands,
+      isLocal: target.type === "local",
+      targetKey: getManagementTargetKey(target),
+      getPreferredInstallation: (toolName: ToolName) =>
+        target.type === "local"
+          ? settingsApi.getPreferredToolInstallation(toolName)
+          : Promise.resolve(UNSUPPORTED_CLI_POLICY),
+      setPreferredInstallation: (
+        toolName: ToolName,
+        path: string | null,
+        enabled?: boolean,
+      ) =>
+        target.type === "local"
+          ? settingsApi.setPreferredToolInstallation(toolName, path, enabled)
+          : Promise.reject(
+              new Error("CLI installation preference is local-only"),
+            ),
     };
   }
 
@@ -1581,6 +2529,7 @@ function createToolManagement(
     checkToolUpdatesInBackground,
   };
 }
+
 let desktopTools = createToolManagement(LOCAL_MANAGEMENT_TARGET, TOOL_NAMES);
 export function resetToolManagementStateForTests() {
   desktopTools = createToolManagement(LOCAL_MANAGEMENT_TARGET, TOOL_NAMES);
@@ -1588,8 +2537,8 @@ export function resetToolManagementStateForTests() {
 export function useToolInstallState() {
   return desktopTools.useToolInstallState();
 }
-export function useToolUpdatesAvailable() {
-  return desktopTools.useToolUpdatesAvailable();
+export function useToolUpdatesAvailable(qoderTool: QoderTool = "qoder") {
+  return desktopTools.useToolUpdatesAvailable(qoderTool);
 }
 export function ensureInstallReportsLoaded() {
   return desktopTools.ensureInstallReportsLoaded();
@@ -1598,6 +2547,7 @@ export function checkToolUpdatesInBackground() {
   return desktopTools.checkToolUpdatesInBackground();
 }
 export function useToolManagement(
+  expanded: Partial<Record<ToolName, boolean>> = {},
   qoderTool: QoderTool = "qoder",
   target: ManagementTarget = LOCAL_MANAGEMENT_TARGET,
   supportedTools: readonly ToolName[] = TOOL_NAMES,
@@ -1609,5 +2559,5 @@ export function useToolManagement(
         : createToolManagement(target, supportedTools),
     [target, supportedTools],
   );
-  return store.useToolManagement(qoderTool);
+  return store.useToolManagement(expanded, qoderTool);
 }

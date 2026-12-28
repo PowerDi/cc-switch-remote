@@ -10,6 +10,7 @@ import { appHas } from "@/config/appSpecs";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
+import { copyText } from "@/lib/clipboard";
 import {
   providersApi,
   sessionsApi,
@@ -17,8 +18,13 @@ import {
   type AppId,
   type ManagementTarget,
 } from "@/lib/api";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import type { DeleteSessionOptions } from "@/lib/api/sessions";
-import type { ProviderEditorSave, SwitchResult } from "@/lib/api/providers";
+import type {
+  ProviderEditorSave,
+  ProviderMutationResult,
+  SwitchResult,
+} from "@/lib/api/providers";
 import { parseLiveEditConflict } from "@/lib/errors/liveEditConflict";
 import type { Provider, SessionMeta, Settings } from "@/types";
 import {
@@ -69,6 +75,14 @@ const invalidateOpenCodeDerivedState = async (
   });
 };
 
+function extractClientConfigChanged(
+  result: ProviderMutationResult | boolean | undefined,
+): boolean {
+  return Boolean(
+    result && typeof result === "object" && result.clientConfigChanged,
+  );
+}
+
 export const useAddProviderMutation = (
   appId: AppId,
   target: ManagementTarget = { type: "local" },
@@ -103,7 +117,11 @@ export const useAddProviderMutation = (
         if (!officialProvider) {
           throw new Error("Claude Desktop official provider was not created");
         }
-        return { provider: officialProvider, alreadyExisted: !inserted };
+        return {
+          provider: officialProvider,
+          alreadyExisted: !inserted,
+          clientConfigChanged: false,
+        };
       }
 
       if (appId === "grokbuild" && ensureGrokBuildOfficialSeed) {
@@ -114,7 +132,11 @@ export const useAddProviderMutation = (
         if (!officialProvider) {
           throw new Error("Grok Build official provider was not created");
         }
-        return { provider: officialProvider, alreadyExisted: !inserted };
+        return {
+          provider: officialProvider,
+          alreadyExisted: !inserted,
+          clientConfigChanged: false,
+        };
       }
 
       let id: string;
@@ -151,14 +173,18 @@ export const useAddProviderMutation = (
 
       // 第 4 参是 target、第 5 参是 editorSave：两者都是必传的位置参数，
       // 顺序写错会让远端保存带上本机目标或丢掉冲突保护。
-      await providersApi.add(
+      const mutation = await providersApi.add(
         newProvider,
         appId,
         liveTarget,
         target,
         editorSave,
       );
-      return { provider: newProvider, alreadyExisted: false };
+      return {
+        provider: newProvider,
+        alreadyExisted: false,
+        clientConfigChanged: extractClientConfigChanged(mutation),
+      };
     },
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({
@@ -202,14 +228,29 @@ export const useAddProviderMutation = (
           },
         );
       } else {
-        toast.success(
-          t("notifications.providerAdded", {
-            defaultValue: "供应商已添加",
-          }),
-          {
+        const addedMessage = t("notifications.providerAdded", {
+          defaultValue: "供应商已添加",
+        });
+        if (
+          target.type === "local" &&
+          result.clientConfigChanged &&
+          appHas(appId, "desktopApp") &&
+          appHas(appId, "restartToApply")
+        ) {
+          showDesktopRestartableToast({
+            app: appId,
+            message: addedMessage,
+            t,
+            options: { closeButton: true },
+            queryClient,
+            requireRunning: false,
+            appendRestartHint: true,
+          });
+        } else {
+          toast.success(addedMessage, {
             closeButton: true,
-          },
-        );
+          });
+        }
       }
     },
     onError: (error: Error) => {
@@ -263,16 +304,20 @@ export const useUpdateProviderMutation = (
       originalId?: string;
       editorSave?: ProviderEditorSave;
     }) => {
-      await providersApi.update(
+      const mutation = await providersApi.update(
         provider,
         appId,
         originalId,
         target,
         editorSave,
       );
-      return provider;
+      return {
+        provider,
+        clientConfigChanged: extractClientConfigChanged(mutation),
+      };
     },
-    onSuccess: async (provider, variables) => {
+    onSuccess: async (result, variables) => {
+      const { provider, clientConfigChanged } = result;
       await queryClient.invalidateQueries({
         queryKey: providerQueryKey(appId, target),
       });
@@ -294,14 +339,29 @@ export const useUpdateProviderMutation = (
       } else if (appId === "zcode" && target.type === "local") {
         await invalidateZcodeProviderCaches(queryClient);
       }
-      toast.success(
-        t("notifications.updateSuccess", {
-          defaultValue: "供应商更新成功",
-        }),
-        {
+      const updateMessage = t("notifications.updateSuccess", {
+        defaultValue: "供应商更新成功",
+      });
+      if (
+        target.type === "local" &&
+        clientConfigChanged &&
+        appHas(appId, "desktopApp") &&
+        appHas(appId, "restartToApply")
+      ) {
+        showDesktopRestartableToast({
+          app: appId,
+          message: updateMessage,
+          t,
+          options: { closeButton: true },
+          queryClient,
+          requireRunning: false,
+          appendRestartHint: true,
+        });
+      } else {
+        toast.success(updateMessage, {
           closeButton: true,
-        },
-      );
+        });
+      }
     },
     onError: (error: Error) => {
       // 编辑冲突由对话框让用户选保留哪一边，不弹失败提示。
@@ -327,8 +387,10 @@ export const useUpdateProviderMutation = (
         await invalidateGrokCliLoginCaches(queryClient);
       } else if (isPiFamilyApp(appId)) {
         await invalidatePiProviderCaches(queryClient, appId, target);
-      } else if (appId === "kimi") {
-        // 默认模型可能在 Kimi Code 里改过：失败时也重读，页面上的「默认」才跟得上
+      } else if (appId === "agy" && target.type === "local") {
+        await invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
+      } else if (appId === "kimi" || appId === "qoder") {
+        // 默认模型可能在 Kimi Code / Qoder 里改过：失败时也重读，页面上的「默认」才跟得上
         await queryClient.invalidateQueries({
           queryKey: providerQueryKey("kimi", target),
         });
@@ -346,9 +408,10 @@ export const useDeleteProviderMutation = (
 
   return useMutation({
     mutationFn: async (providerId: string) => {
-      await providersApi.delete(providerId, appId, target);
+      const mutation = await providersApi.delete(providerId, appId, target);
+      return extractClientConfigChanged(mutation);
     },
-    onSuccess: async () => {
+    onSuccess: async (clientConfigChanged) => {
       await queryClient.invalidateQueries({
         queryKey: providerQueryKey(appId, target),
       });
@@ -380,14 +443,29 @@ export const useDeleteProviderMutation = (
         }
       }
 
-      toast.success(
-        t("notifications.deleteSuccess", {
-          defaultValue: "供应商已删除",
-        }),
-        {
+      const deleteMessage = t("notifications.deleteSuccess", {
+        defaultValue: "供应商已删除",
+      });
+      if (
+        target.type === "local" &&
+        clientConfigChanged &&
+        appHas(appId, "desktopApp") &&
+        appHas(appId, "restartToApply")
+      ) {
+        showDesktopRestartableToast({
+          app: appId,
+          message: deleteMessage,
+          t,
+          options: { closeButton: true },
+          queryClient,
+          requireRunning: false,
+          appendRestartHint: true,
+        });
+      } else {
+        toast.success(deleteMessage, {
           closeButton: true,
-        },
-      );
+        });
+      }
     },
     onError: (error: Error) => {
       const rawDetail = extractErrorMessage(error);
@@ -495,7 +573,7 @@ export const useSwitchProviderMutation = (
           action: {
             label: t("common.copy", { defaultValue: "复制" }),
             onClick: () => {
-              navigator.clipboard?.writeText(detail).catch(() => undefined);
+              void copyText(detail).catch(() => undefined);
             },
           },
         },

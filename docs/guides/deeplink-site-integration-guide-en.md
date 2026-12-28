@@ -29,8 +29,8 @@ The collapsed sections (embedded config, the summary of rejected links, MCP / pr
 ## Key points
 
 1. **Generate links per user**. An API key is required when importing a provider, and a link without a key fails to import. So the "one-click import" button belongs in the user's dashboard after login, and your backend builds the link with that user's own key. Don't put it on a public page. See "Putting the link behind a button" for how to build the button.
-2. **Declare your API format with `apiFormat`**. Values are `anthropic`, `openai_chat`, `openai_responses` and `gemini_native`; which ones each app supports is listed below. Without it, the app's default format is used: Anthropic Messages for Claude Code, OpenAI Responses for Codex and Grok Build, and OpenAI Chat Completions for OpenCode / OpenClaw / Hermes / Pi.
-3. **Set model names only when needed**. If your relay serves genuine Claude models, leave all Claude Code models empty and Claude Code uses its built-in model list. Only non-native models such as DeepSeek or Kimi need `model`, `haikuModel`, `sonnetModel`, `opusModel` and `fableModel`. OpenCode, OpenClaw and Hermes take their model list from `model`, so without it there are no models to choose from. Pi requires it.
+2. **Declare your API format with `apiFormat`**. Values are `anthropic`, `openai_chat`, `openai_responses` and `gemini_native`; which ones each app supports is listed below. Without it, the app's default format is used: Anthropic Messages for Claude Code, OpenAI Responses for Codex and Grok Build, Anthropic Messages for Claude Desktop as well, the native Gemini API for Gemini CLI and Antigravity CLI, and OpenAI Chat Completions for every other app (OpenCode, Pi and so on).
+3. **Set model names only when needed**. If your relay serves genuine Claude models, leave all Claude Code models empty and Claude Code uses its built-in model list. Only non-native models such as DeepSeek or Kimi need `model`, `haikuModel`, `sonnetModel`, `opusModel` and `fableModel`. OpenCode, OpenClaw and Hermes take their model list from `model`, so without it there are no models to choose from. Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Oh My Pi, GitHub Copilot CLI, WorkBuddy and ZCode require it.
 4. **Include a usage query script if you want users to see their balance**. Since v4.0.10, a link with `usageScript` enables it by default. To stay compatible with older versions, also set `usageEnabled=true`. The script can only request HTTPS endpoints with the same origin as the provider endpoint; details below.
 5. **The user decides whether to "switch after import"**. The confirmation dialog has a switch for it, and `enabled` in the link only sets its initial value. You usually don't need to set it.
 6. **URL-encode Base64 parameters again**. Build the link with `URLSearchParams` or an equivalent function, not by concatenating strings by hand.
@@ -62,8 +62,8 @@ Boolean parameters take `true` / `false`. Any other value is treated as if the p
 2. CC Switch opens the import confirmation dialog, showing everything in the link: the endpoint, the masked key, the models, the embedded config, and the full usage query script. Suspicious content is highlighted in yellow, for example endpoints pointing at localhost or a private network, environment variables that change how processes load code (`NODE_OPTIONS`, `LD_PRELOAD` and the like), and MCP servers that run a whole command line through a shell.
 3. After the user clicks "Import":
    - **Provider**: added to the provider list of the target app. The bottom of the dialog has a switch whose initial value comes from `enabled` in the link, and the user can change it:
-     - Claude Code, Codex, Gemini CLI, Antigravity CLI, Grok Build: the switch is "Switch to this provider after import", off by default. When it is on, the dialog warns that "client requests will go to the endpoint above".
-     - OpenCode, OpenClaw, Hermes, Pi: these apps can hold several providers at once. The switch is "Add to the <app> config after import" (for Pi, "Enable in Pi after import"), on by default. When it is off, the provider is only saved in CC Switch's list.
+     - Claude Code, Claude Desktop, Codex, Gemini CLI, Antigravity CLI, Grok Build: the switch is "Switch to this provider after import", off by default. When it is on, the dialog warns that "client requests will go to the endpoint above".
+     - OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Oh My Pi, GitHub Copilot CLI, WorkBuddy, ZCode: these apps can hold several providers at once. The switch is "Add to the <app> config after import" (for Pi, "Enable in Pi after import"), on by default. When it is off, the provider is only saved in CC Switch's list.
    - **MCP**: written immediately into the config file of every app listed in `apps`.
    - **Prompt**: added to the prompt list. The dialog has an "Enable after import" switch whose initial value comes from `enabled` in the link. When it is on, it replaces the app's current prompt file, and the previously enabled prompt is disabled.
    - **Skill**: what gets added is a Skill repository. The user still has to go to the "Skills" page and choose which Skills to install.
@@ -83,48 +83,55 @@ A few details site owners tend to trip over:
 ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=https%3A%2F%2Fapi.example.com&apiKey=sk-xxxx
 ```
 
-The only required items are `app`, `name`, the endpoint and the key (the last two can be URL parameters or go in the embedded `config`). Pi additionally requires `model`.
+The only required items are `app`, `name`, the endpoint and the key (the last two can be URL parameters or go in the embedded `config`). Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Oh My Pi, GitHub Copilot CLI, WorkBuddy and ZCode additionally require `model`; for GitHub Copilot CLI, a `bearerToken` in `config` can stand in for the key.
 
 ### Supported apps
 
-| `app` | App | Default format | Allowed `apiFormat` | What `config` can carry |
-|-------|------|---------|--------------------|-------------------|
-| `claude` | Claude Code | `anthropic` | All four | `{"env": {...}}`, all variables in `env` are kept |
-| `claude-desktop` | Claude Desktop | `anthropic` | All four | Same as Claude Code |
-| `codex` | Codex | `openai_responses` | `openai_responses`, `openai_chat`, `anthropic` | All or part of a `config.toml`, see below |
-| `gemini` | Gemini CLI | `gemini_native` | Only `gemini_native` | The three keys `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL` and `GEMINI_MODEL`; anything else is ignored |
-| `agy` | Antigravity CLI | `gemini_native` | `gemini_native`, `openai_chat` (needs an endpoint) | Flat Gemini environment keys or `{env, config:{model:{name}}}`; URL parameters take precedence, then `config.model.name` over `GEMINI_MODEL`; the model list in `gateway` is also taken (see "Antigravity: embedded model list and reasoning levels" below); other native options are ignored |
-| `grokbuild` | Grok Build | `openai_responses` | `openai_responses`, `openai_chat`, `anthropic` | One `[model."<name>"]` table, see below |
-| `opencode` | OpenCode | `openai_chat` | All four | Only the endpoint and key |
-| `openclaw` | OpenClaw | `openai_chat` | All four | Only the endpoint and key |
-| `hermes` | Hermes | `openai_chat` | `openai_chat`, `openai_responses`, `anthropic` | Only the endpoint and key |
-| `pi` | Pi | `openai_chat` | All four | Only the endpoint and key |
+| `app`            | App                | Default format     | Allowed `apiFormat`                                             | What `config` can carry                                                                                                                                                                                                                                                                       |
+| ---------------- | ------------------ | ------------------ | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `claude`         | Claude Code        | `anthropic`        | All four                                                        | `{"env": {...}}`, all variables in `env` are kept                                                                                                                                                                                                                                             |
+| `claude-desktop` | Claude Desktop     | `anthropic`        | All four                                                        | Same as Claude Code                                                                                                                                                                                                                                                                           |
+| `codex`          | Codex              | `openai_responses` | `openai_responses`, `openai_chat`, `anthropic`, `gemini_native` | All or part of a `config.toml`, see below                                                                                                                                                                                                                                                     |
+| `gemini`         | Gemini CLI         | `gemini_native`    | Only `gemini_native`                                            | The three keys `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL` and `GEMINI_MODEL`; anything else is ignored                                                                                                                                                                                        |
+| `agy`            | Antigravity CLI    | `gemini_native`    | `gemini_native`, `openai_chat` (needs an endpoint)              | Flat Gemini environment keys or `{env, config:{model:{name}}}`; URL parameters take precedence, then `config.model.name` over `GEMINI_MODEL`; the model list in `gateway` is also taken (see "Antigravity: embedded model list and reasoning levels" below); other native options are ignored |
+| `grokbuild`      | Grok Build         | `openai_responses` | `openai_responses`, `openai_chat`, `anthropic`, `gemini_native` | One `[model."<name>"]` table, see below                                                                                                                                                                                                                                                       |
+| `opencode`       | OpenCode           | `openai_chat`      | All four                                                        | Only the endpoint and key                                                                                                                                                                                                                                                                     |
+| `openclaw`       | OpenClaw           | `openai_chat`      | All four                                                        | Only the endpoint and key                                                                                                                                                                                                                                                                     |
+| `hermes`         | Hermes             | `openai_chat`      | `openai_chat`, `openai_responses`, `anthropic`                  | Only the endpoint and key                                                                                                                                                                                                                                                                     |
+| `pi`             | Pi                 | `openai_chat`      | All four                                                        | Only the endpoint and key                                                                                                                                                                                                                                                                     |
+| `mcode`          | MiniMax Code       | `openai_chat`      | `anthropic`, `openai_chat`, `openai_responses`                  | Only the endpoint and key                                                                                                                                                                                                                                                                     |
+| `kimi`           | Kimi Code          | `openai_chat`      | All four                                                        | Only the endpoint and key                                                                                                                                                                                                                                                                     |
+| `dsh`            | DeepSeek Harness   | `openai_chat`      | `anthropic`, `openai_chat`, `openai_responses`                  | Only the endpoint and key                                                                                                                                                                                                                                                                     |
+| `omp`            | Oh My Pi           | `openai_chat`      | All four                                                        | Only the endpoint and key                                                                                                                                                                                                                                                                     |
+| `copilot`        | GitHub Copilot CLI | `openai_chat`      | `anthropic`, `openai_chat`, `openai_responses`                  | The `providers.json` shape `{"provider": {"baseUrl", "apiKey" or "bearerToken"}, "models": [{"id"}]}`; the first entry in `models` is the default model                                                                                                                                       |
+| `workbuddy`      | WorkBuddy          | `openai_chat`      | `openai_chat` only                                              | Only the endpoint and key                                                                                                                                                                                                                                                                     |
+| `zcode`          | ZCode              | `openai_chat`      | `anthropic`, `openai_chat`, `openai_responses`                  | Only the endpoint and key (v4.0.55 and later; older versions reject a link that carries `config`)                                                                                                                                                                                             |
 
 `apiFormat` lands in different places depending on the app:
 
 - **Claude Code, Codex, Grok Build**: these three clients only speak their own native format (Anthropic for Claude Code, Responses for the other two). With a non-native format, the imported card carries a "Needs routing" tag, and when the user switches to it, local routing has to be on so CC Switch can convert the request format.
-- **Claude Desktop**: Desktop only accepts model names such as `claude-sonnet-*`, `claude-opus-*`, `claude-haiku-*` and `claude-fable-*`. With the Anthropic format and only such names (or no model at all), the link imports a direct card, and every model it names goes into the Desktop model menu. With any other model name or a non-Anthropic format, it imports a model-mapping card that goes through local routing: the Sonnet, Opus, Haiku and Fable slots take `sonnetModel`, `opusModel`, `haikuModel` and `fableModel`, and any slot left out uses `model` (or, without `model`, the first slot model the link sets).
-- **OpenCode, OpenClaw, Hermes, Pi**: these clients support several formats themselves. CC Switch maps `apiFormat` to the protocol field in their config (`npm` for OpenCode, `api` for OpenClaw / Pi, `api_mode` for Hermes), and the client calls your API in that format directly, without local routing.
+- **Claude Desktop**: Desktop only accepts model names such as `claude-sonnet-*`, `claude-opus-*`, `claude-haiku-*` and `claude-fable-*`. With the Anthropic format and only such names (or no model at all), the link imports a direct card, and every model it names goes into the Desktop model menu. With any other model name or a non-Anthropic format, it imports a model-mapping card that goes through local routing: the Sonnet, Opus, Haiku and Fable slots take `sonnetModel`, `opusModel`, `haikuModel` and `fableModel`, and any slot left out uses `model` (or, without `model`, the first slot model the link sets). With a non-Anthropic format, the link must name at least one model, or the import fails.
+- **OpenCode, OpenClaw, Hermes, Pi**: these clients support several formats themselves. CC Switch maps `apiFormat` to the protocol field in their config (`npm` for OpenCode, `api` for OpenClaw / Pi, `api_mode` for Hermes), and the client calls your API in that format directly, without local routing. MiniMax Code, Kimi Code, DeepSeek Harness, Oh My Pi, GitHub Copilot CLI and ZCode work the same way; WorkBuddy's custom models only use Chat Completions.
 - **Antigravity CLI**: `apiFormat` sets the protocol of its Enterprise Gateway: `gemini_native` is the native Gemini API, `openai_chat` is Chat Completions, and agy calls your API in that format directly. `model` goes into the gateway's model list as agy's default model; for a Gemini 4 model, the reasoning levels are filled in automatically. The endpoint may include `/v1` or `/v1beta` or not; CC Switch strips it when writing.
 
-Write the endpoint following the convention of the chosen format: for the Anthropic format in Claude Code, leave out `/v1` (e.g. `https://api.example.com`); the two OpenAI formats usually include `/v1`. For OpenCode, OpenClaw, Hermes and Pi, the endpoint is the base URL of each one's SDK, and they don't build paths the same way: for the same Anthropic format, the OpenCode endpoint in CC Switch's built-in presets includes `/v1`, while Hermes and Pi don't. Generate a separate link for each app, and use the endpoint form you have actually tested to work in that app.
+Write the endpoint following the convention of the chosen format: for the Anthropic format in Claude Code, leave out `/v1` (e.g. `https://api.example.com`); the two OpenAI formats usually include `/v1`. For OpenCode, OpenClaw, Hermes and Pi, the endpoint is the base URL of each one's SDK, and they don't build paths the same way: for the same Anthropic format, the OpenCode endpoint in CC Switch's built-in presets includes `/v1`, while Hermes and Pi don't. Generate a separate link for each app, and use the endpoint form you have actually tested to work in that app. For WorkBuddy, write the full Chat Completions URL (e.g. `https://api.example.com/v1/chat/completions`); CC Switch doesn't add the path.
 
 ### Common parameters
 
-| Parameter | Description |
-|------|------|
-| `name` | Display name, required |
-| `endpoint` | API endpoint. Several can be separated by commas: the first is the primary endpoint, and the rest are added to the provider's endpoint list ("API Endpoint Management") for the user to speed-test and switch between |
-| `apiKey` | API key. When it is both a URL parameter and in `config`, the URL parameter wins |
-| `apiFormat` | API format, see the table above. Without it, the app's default format is used |
-| `model` | Default model. Leave it empty for Claude Code with genuine Claude models; Codex uses `gpt-5-codex` and Grok Build uses `grok-4.5` when it is missing; required for Pi |
-| `haikuModel` / `sonnetModel` / `opusModel` / `fableModel` | Claude Code and Claude Desktop only: the real model names behind the four model aliases, needed only for non-native models (`fableModel` from v4.0.52; older versions ignore it) |
-| `homepage` | Website. Inferred from the endpoint when missing (with the `api.` prefix removed) |
-| `icon` | Name of a CC Switch built-in icon. Only lowercase letters, digits and `. _ -` are allowed; anything else is dropped. An unknown name shows the first letter of the provider name. Leave it out if there is no built-in icon for your brand |
-| `iconUrl` | URL of your own icon image, see "Adding your own icon" below. Falls back to `icon` if the download fails |
-| `notes` | Notes, shown on the provider card |
-| `enabled` | Initial value of the switch-after-import / add-after-import switch in the confirmation dialog; the user can change it. You usually don't need to set it |
-| `config` + `configFormat` | Embedded config, Base64. `configFormat` is `json` (default) or `toml` |
+| Parameter                                                 | Description                                                                                                                                                                                                                                                         |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                                                    | Display name, required                                                                                                                                                                                                                                              |
+| `endpoint`                                                | API endpoint. Several can be separated by commas: the first is the primary endpoint, and the rest are added to the provider's endpoint list ("API Endpoint Management") for the user to speed-test and switch between                                               |
+| `apiKey`                                                  | API key. When it is both a URL parameter and in `config`, the URL parameter wins                                                                                                                                                                                    |
+| `apiFormat`                                               | API format, see the table above. Without it, the app's default format is used                                                                                                                                                                                       |
+| `model`                                                   | Default model. Leave it empty for Claude Code with genuine Claude models; Codex uses `gpt-5-codex` and Grok Build uses `grok-4.7` when it is missing; required for Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Oh My Pi, GitHub Copilot CLI, WorkBuddy and ZCode |
+| `haikuModel` / `sonnetModel` / `opusModel` / `fableModel` | Claude Code and Claude Desktop only: the real model names behind the four model aliases, needed only for non-native models (`fableModel` from v4.0.52; older versions ignore it)                                                                                    |
+| `homepage`                                                | Website. Inferred from the endpoint when missing (with the `api.` prefix removed)                                                                                                                                                                                   |
+| `icon`                                                    | Name of a CC Switch built-in icon. Only lowercase letters, digits and `. _ -` are allowed; anything else is dropped. An unknown name shows the first letter of the provider name. Leave it out if there is no built-in icon for your brand                          |
+| `iconUrl`                                                 | URL of your own icon image, see "Adding your own icon" below. Falls back to `icon` if the download fails                                                                                                                                                            |
+| `notes`                                                   | Notes, shown on the provider card                                                                                                                                                                                                                                   |
+| `enabled`                                                 | Initial value of the switch-after-import / add-after-import switch in the confirmation dialog; the user can change it. You usually don't need to set it                                                                                                             |
+| `config` + `configFormat`                                 | Embedded config, Base64. `configFormat` is `json` (default) or `toml`                                                                                                                                                                                               |
 
 `configUrl` (remote config) is not implemented yet. Links that carry this parameter are rejected outright.
 
@@ -186,7 +193,7 @@ Two forms:
 CC Switch does not copy the whole file into the user's `~/.codex/config.toml`. It only takes the parts that belong to this provider:
 
 - **The selected `[model_providers.<id>]` table**: the one `model_provider` points to; without `model_provider`, the file may contain only one such table. These keys are taken from the table: `name`, `base_url`, `wire_api`, `requires_openai_auth`, `experimental_bearer_token`, `model_catalog_url`, `capabilities`, `query_params`, `http_headers`, `request_max_retries`, `stream_max_retries`, `stream_idle_timeout_ms`, `websocket_connect_timeout_ms`, `supports_websockets`, `supports_standalone_web_search`.
-- **Top-level model fields**: `model`, `review_model`, `model_reasoning_effort`, `plan_mode_reasoning_effort`, `disable_response_storage`, `web_search`, `model_context_window`, `model_auto_compact_token_limit`, `model_supports_reasoning_summaries`, `model_verbosity`, plus the subagent models in `[agents]` and the memory model in `[memories]`.
+- **Top-level model fields**: `model`, `review_model`, `model_reasoning_effort`, `plan_mode_reasoning_effort`, `web_search`, `model_context_window`, `model_auto_compact_token_limit`, `model_supports_reasoning_summaries`, `model_verbosity`, plus the subagent models in `[agents]` and the memory model in `[memories]`.
 
 Nothing else is taken: `[features]`, `[tools]`, MCP, sandbox, `notify`, other provider tables and so on are the user's own global settings.
 
@@ -255,10 +262,10 @@ If you offer a single Gemini 4 model, you don't need `config`: set `model` to `g
 }
 ```
 
-| Field | Description |
-|------|------|
-| `models` | List of model IDs. Once set, agy shows only these models and no longer fetches the list from your API |
-| `defaultModel` | Default model; the first in the list if omitted. The `model` URL parameter takes precedence |
+| Field                     | Description                                                                                                                                                                                                                   |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `models`                  | List of model IDs. Once set, agy shows only these models and no longer fetches the list from your API                                                                                                                         |
+| `defaultModel`            | Default model; the first in the list if omitted. The `model` URL parameter takes precedence                                                                                                                                   |
 | `modelOptions.<model ID>` | Options for each model, all optional: `displayName`, `maxTokens` (context window), `maxOutputTokens` (output limit), `effortVariants` (reasoning levels), `defaultEffort` (default level), `supportsImages` (can read images) |
 
 - `effortVariants` accepts `low`, `medium`, `high`, `xhigh` and `max`. When connecting directly, only the four Gemini 4 models above can switch levels; other models need Routing or Aggregation mode.
@@ -276,24 +283,25 @@ Earlier versions ignore `gateway` and import only the `model` URL parameter, so 
 <details>
 <summary>Expand when the confirmation dialog shows an error, and look up the cause by the error text</summary>
 
-| Situation | Error in the confirmation dialog (original text, excerpt) |
-|------|-------------------------------|
-| No key | `API key is required` |
-| No endpoint | `Endpoint is required` |
-| Endpoint is not http / https | `Invalid URL scheme for 'endpoint[0]'` |
-| Unsupported `app` value | `Invalid provider app type` |
-| Invalid `apiFormat` value | `Unsupported apiFormat` |
-| The app doesn't support that `apiFormat` | `is not supported for app` |
-| Pi without a model | `Pi providers need a model` |
-| The name, endpoint, key or model for OpenCode / OpenClaw / Hermes / Pi contains syntax the client would expand (see below) | `uses syntax that … would expand` |
-| `configUrl` is present | `'configUrl' is not supported yet` |
-| Base64 can't be decoded | `config 参数 Base64 解码失败` (Base64 decoding of the config parameter failed) |
-| Codex / Grok gives the key only through `env_key` | `supplies its API key indirectly` |
-| Codex table contains `auth` or similar | `cannot be imported from a link` |
-| Codex catalog URL has a different origin from the provider endpoint | `model_catalog_url` |
-| Grok has several tables but no `default` | `several [model.*] tables` |
+| Situation                                                                                                                                             | Error in the confirmation dialog (original text, excerpt)                                          |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| No key                                                                                                                                                | `API key is required`                                                                              |
+| No endpoint                                                                                                                                           | `Endpoint is required`                                                                             |
+| Endpoint is not http / https                                                                                                                          | `Invalid URL scheme for 'endpoint[0]'`                                                             |
+| Unsupported `app` value                                                                                                                               | `Invalid provider app type`                                                                        |
+| Invalid `apiFormat` value                                                                                                                             | `Unsupported apiFormat`                                                                            |
+| The app doesn't support that `apiFormat`                                                                                                              | `is not supported for app`                                                                         |
+| Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Oh My Pi, GitHub Copilot CLI, WorkBuddy or ZCode without a model                                       | `providers need a model` (preceded by the app name in lowercase, e.g. `pi providers need a model`) |
+| A ZCode link that carries `config`, on v4.0.54 or earlier                                                                                             | `Invalid app type`                                                                                 |
+| The name, endpoint, key or model for an app that holds several providers (OpenCode, Pi and so on) contains syntax the client would expand (see below) | `uses syntax that … would expand`                                                                  |
+| `configUrl` is present                                                                                                                                | `'configUrl' is not supported yet`                                                                 |
+| Base64 can't be decoded                                                                                                                               | `config 参数 Base64 解码失败` (Base64 decoding of the config parameter failed)                     |
+| Codex / Grok gives the key only through `env_key`                                                                                                     | `supplies its API key indirectly`                                                                  |
+| Codex table contains `auth` or similar                                                                                                                | `cannot be imported from a link`                                                                   |
+| Codex catalog URL has a different origin from the provider endpoint                                                                                   | `model_catalog_url`                                                                                |
+| Grok has several tables but no `default`                                                                                                              | `several [model.*] tables`                                                                         |
 
-OpenCode, OpenClaw, Hermes and Pi expand certain syntax when reading their config: in Pi, a key starting with `!` is run as a command, and `$NAME` / `${NAME}` are replaced with environment variables; in OpenCode, `{env:…}` reads an environment variable and `{file:…}` reads a local file; in OpenClaw and Hermes, `${…}` reads an environment variable. All of these are rejected when importing from a link. Your key and endpoint are plain literal values, so they are not affected.
+OpenCode, OpenClaw, Hermes and Pi expand certain syntax when reading their config: in Pi, a key starting with `!` is run as a command, and `$NAME` / `${NAME}` are replaced with environment variables; in OpenCode, `{env:…}` reads an environment variable and `{file:…}` reads a local file; in OpenClaw and Hermes, `${…}` reads an environment variable. In Oh My Pi, a key that starts with `!` or is an all-uppercase identifier (it looks like an environment variable name) is also treated as a command or variable. The other apps that hold several providers (MiniMax Code, Kimi Code and so on) reject `${…}`, `{env:…}` and `{file:…}` too. All of these are rejected when importing from a link. Your key and endpoint are plain literal values, so they are not affected.
 
 </details>
 
@@ -311,41 +319,41 @@ A script is a JavaScript expression that returns an object with `request` (what 
     url: "{{baseUrl}}/user/balance",
     method: "GET",
     headers: {
-      "Authorization": "Bearer {{apiKey}}"
-    }
+      Authorization: "Bearer {{apiKey}}",
+    },
   },
   extractor: function (response) {
     return {
       remaining: response.balance,
-      unit: "USD"
+      unit: "USD",
     };
-  }
-})
+  },
+});
 ```
 
 Before running it, CC Switch replaces the placeholders in the script with actual values:
 
-| Placeholder | Replaced with |
-|--------|--------|
-| `{{apiKey}}` | `usageApiKey`; the provider's API key if not given |
-| `{{baseUrl}}` | `usageBaseUrl`; the provider's primary endpoint (trailing `/` removed) if not given |
-| `{{accessToken}}` | `usageAccessToken` |
-| `{{userId}}` | `usageUserId` |
+| Placeholder       | Replaced with                                                                       |
+| ----------------- | ----------------------------------------------------------------------------------- |
+| `{{apiKey}}`      | `usageApiKey`; the provider's API key if not given                                  |
+| `{{baseUrl}}`     | `usageBaseUrl`; the provider's primary endpoint (trailing `/` removed) if not given |
+| `{{accessToken}}` | `usageAccessToken`                                                                  |
+| `{{userId}}`      | `usageUserId`                                                                       |
 
 Note that `{{baseUrl}}` is the provider endpoint as is. If it includes `/v1`, the result is `https://api.example.com/v1/user/balance`. If your balance endpoint is not under `/v1`, just write the full URL in the script, as long as it has the same origin as the endpoint.
 
 `extractor` receives the parsed response JSON and returns an object, or an array of objects (for several plans). All fields are optional:
 
-| Field | Type | Description |
-|------|------|------|
-| `remaining` | number | Remaining quota |
-| `used` | number | Used |
-| `total` | number | Total quota |
-| `unit` | string | Unit, such as `USD`, `CNY`, or a count unit like "times" |
-| `planName` | string | Plan name |
-| `isValid` | boolean | Whether the key is valid; when `false`, the card shows it as invalid |
-| `invalidMessage` | string | Reason it is invalid |
-| `extra` | string | Additional note |
+| Field            | Type    | Description                                                          |
+| ---------------- | ------- | -------------------------------------------------------------------- |
+| `remaining`      | number  | Remaining quota                                                      |
+| `used`           | number  | Used                                                                 |
+| `total`          | number  | Total quota                                                          |
+| `unit`           | string  | Unit, such as `USD`, `CNY`, or a count unit like "times"             |
+| `planName`       | string  | Plan name                                                            |
+| `isValid`        | boolean | Whether the key is valid; when `false`, the card shows it as invalid |
+| `invalidMessage` | string  | Reason it is invalid                                                 |
+| `extra`          | string  | Additional note                                                      |
 
 ### Runtime limits
 
@@ -360,12 +368,12 @@ The script is untrusted input, and CC Switch puts hard limits on it:
 
 ### Enabled or not
 
-| How the link is written | After import |
-|----------|--------|
-| `usageScript` present, no `usageEnabled` | Enabled (since v4.0.10; not enabled on earlier versions) |
-| `usageScript` present, `usageEnabled=true` | Enabled |
-| `usageScript` present, `usageEnabled=false` | Not enabled; the user can turn it on in the app |
-| No script | Not enabled |
+| How the link is written                     | After import                                             |
+| ------------------------------------------- | -------------------------------------------------------- |
+| `usageScript` present, no `usageEnabled`    | Enabled (since v4.0.10; not enabled on earlier versions) |
+| `usageScript` present, `usageEnabled=true`  | Enabled                                                  |
+| `usageScript` present, `usageEnabled=false` | Not enabled; the user can turn it on in the app          |
+| No script                                   | Not enabled                                              |
 
 The confirmation dialog shows the full script and an "Enabled" / "Disabled" tag.
 
@@ -381,9 +389,9 @@ The balance endpoint on these sites uses a system access token and a user ID, no
     url: "{{baseUrl}}/api/user/self",
     method: "GET",
     headers: {
-      "Authorization": "Bearer {{accessToken}}",
-      "New-Api-User": "{{userId}}"
-    }
+      Authorization: "Bearer {{accessToken}}",
+      "New-Api-User": "{{userId}}",
+    },
   },
   extractor: function (response) {
     if (response.success && response.data) {
@@ -391,12 +399,12 @@ The balance endpoint on these sites uses a system access token and a user ID, no
         planName: response.data.group,
         remaining: response.data.quota / 500000,
         used: response.data.used_quota / 500000,
-        unit: "USD"
+        unit: "USD",
       };
     }
     return { isValid: false, invalidMessage: response.message };
-  }
-})
+  },
+});
 ```
 
 `500000` is NewAPI's default quota conversion ratio. If you changed it, use your own value. A system access token has more power than an API key, so only put it in links generated after the user has logged in.
@@ -411,17 +419,18 @@ Sub2API ships a `GET /v1/usage` endpoint meant for CC Switch. It authenticates w
     url: "{{baseUrl}}".replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1/usage",
     method: "GET",
     headers: {
-      "Authorization": "Bearer {{apiKey}}",
-      "User-Agent": "cc-switch/1.0"
-    }
+      Authorization: "Bearer {{apiKey}}",
+      "User-Agent": "cc-switch/1.0",
+    },
   },
   extractor: function (response) {
     var quota = response.quota || {};
     var result = {
       isValid: response.isValid !== false,
-      unit: response.unit || quota.unit || "USD"
+      unit: response.unit || quota.unit || "USD",
     };
-    if (typeof response.planName === "string") result.planName = response.planName;
+    if (typeof response.planName === "string")
+      result.planName = response.planName;
     if (typeof response.remaining === "number" && response.remaining >= 0) {
       result.remaining = response.remaining;
     }
@@ -436,7 +445,7 @@ Sub2API ships a `GET /v1/usage` endpoint meant for CC Switch. It authenticates w
     }
     return result;
   },
-})
+});
 ```
 
 - Codex and Grok Build provider endpoints include `/v1`; Claude Code's don't. The script strips a trailing `/v1` before appending the path, so it works for every app and you don't need `usageBaseUrl`.
@@ -454,14 +463,15 @@ These three types have little to do with your API service, but some sites also d
 
 **MCP** (`resource=mcp`)
 
-- `apps` is required, comma-separated: `claude`, `codex`, `gemini`, `agy`, `grokbuild`, `opencode`, `hermes`, `pi`, `mcode`. `openclaw` is ignored.
+- `apps` is required, comma-separated: `claude`, `codex`, `gemini`, `agy`, `grokbuild` (or `grok`), `opencode`, `hermes`, `pi`, `mcode`, `kimi`, `dsh`, `omp`, `copilot`, `workbuddy`, `codebuddy`, `zcode`, `qoder`. `openclaw` is ignored.
 - `config` is a Base64 `{"mcpServers": {"<ID>": {...}}}`. One link can carry several servers.
 - If the user already has a server with the same ID, only the new apps are checked for it; its config is not overwritten by the link. Use a different ID if you want to update the config.
 - Importing writes to the client config files right away. The `enabled` parameter currently has no effect.
+- A server fails to import if it uses fields that read local credentials or environment variables, or run a command to get headers (such as `bearer_token_env_var`, `env_http_headers`, `env_vars`, `headersHelper`, `authProviderType`). URLs and headers can't reference environment variables either (`${VAR}`, `$VAR`, `%VAR%`).
 
 **Prompt** (`resource=prompt`)
 
-- `app` is one of `claude`, `codex`, `gemini`, `agy`, `grokbuild`, `opencode`, `pi`, `mcode`. In CC Switch, `openclaw` and `hermes` are handled by the workspace editor and memory management, so distributing prompts to them via deep link is not recommended.
+- `app` is one of `claude`, `codex`, `gemini`, `agy`, `grokbuild`, `opencode`, `pi`, `mcode`, `copilot`. In CC Switch, `openclaw` and `hermes` are handled by the workspace editor and memory management, so distributing prompts to them via deep link is not recommended.
 - `name` and `content` (Base64 Markdown) are required; `description` is optional.
 - `enabled` is the initial value of the "Enable after import" switch in the confirmation dialog. Enabling replaces the user's current prompt file (such as `CLAUDE.md`) with this content, so usually don't set it.
 
@@ -607,11 +617,18 @@ Use POST, not GET: GET requests may be prefetched or cached by the browser, or s
 ### Frontend: button and hint
 
 ```html
-<button type="button" onclick="importToCcSwitch('claude')">Import to Claude Code</button>
-<button type="button" onclick="importToCcSwitch('codex')">Import to Codex</button>
+<button type="button" onclick="importToCcSwitch('claude')">
+  Import to Claude Code
+</button>
+<button type="button" onclick="importToCcSwitch('codex')">
+  Import to Codex
+</button>
 <p class="hint">
-  Your browser will ask whether to open CC Switch. Choose "Open". Nothing happened? CC Switch may not be installed yet:
-  <a href="https://ccswitch.io" target="_blank" rel="noopener">download CC Switch</a>, install it, then click again.
+  Your browser will ask whether to open CC Switch. Choose "Open". Nothing
+  happened? CC Switch may not be installed yet:
+  <a href="https://ccswitch.io" target="_blank" rel="noopener"
+    >download CC Switch</a
+  >, install it, then click again.
 </p>
 
 <script>
@@ -656,15 +673,17 @@ Notes:
 
 Not all of your users have upgraded to the latest version. These behaviors differ on older versions:
 
-| Behavior | v4.0.10 and later | v3.19.0 – v4.0.9 |
-|------|-----------|------------------|
-| Script present, no `usageEnabled` | Enabled | Not enabled |
-| `config.toml` embedded for Codex | Provider table and model fields taken per the allowlist | Only the endpoint, key and model name are taken; the rest is dropped and the config is rebuilt from a fixed template |
-| Model table embedded for Grok Build | Fields of the selected table are taken | Only the endpoint, key and model name are taken |
-| Clicking a link while CC Switch isn't running | The confirmation dialog opens after startup | Occasionally lost; the user has to click again |
-| `apiFormat` | Mapped per app | Ignored; the default format is always used |
-| `app=pi` | Supported | Import rejected |
-| `iconUrl` | Downloaded and used as the card icon | Ignored; shows `icon` or the first letter of the name |
-| Switch / enable after import | A switch in the confirmation dialog, with `enabled` as its initial value | Follows `enabled` in the link directly; OpenCode / OpenClaw / Hermes always write to the app config |
+| Behavior                                      | v4.0.10 and later                                                        | v3.19.0 – v4.0.9                                                                                                     |
+| --------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| Script present, no `usageEnabled`             | Enabled                                                                  | Not enabled                                                                                                          |
+| `config.toml` embedded for Codex              | Provider table and model fields taken per the allowlist                  | Only the endpoint, key and model name are taken; the rest is dropped and the config is rebuilt from a fixed template |
+| Model table embedded for Grok Build           | Fields of the selected table are taken                                   | Only the endpoint, key and model name are taken                                                                      |
+| Clicking a link while CC Switch isn't running | The confirmation dialog opens after startup                              | Occasionally lost; the user has to click again                                                                       |
+| `apiFormat`                                   | Mapped per app                                                           | Ignored; the default format is always used                                                                           |
+| `app=pi`                                      | Supported                                                                | Import rejected                                                                                                      |
+| `iconUrl`                                     | Downloaded and used as the card icon                                     | Ignored; shows `icon` or the first letter of the name                                                                |
+| Switch / enable after import                  | A switch in the confirmation dialog, with `enabled` as its initial value | Follows `enabled` in the link directly; OpenCode / OpenClaw / Hermes always write to the app config                  |
+
+Apps added later are rejected by older versions. In provider links, Claude Desktop, MiniMax Code, Kimi Code, DeepSeek Harness and Oh My Pi need v4.0.26, GitHub Copilot CLI v4.0.29, WorkBuddy v4.0.38 and ZCode v4.0.44 (v4.0.55 with `config`). In MCP `apps`, WorkBuddy needs v4.0.31, CodeBuddy v4.0.41 and Qoder v4.0.48.
 
 To get consistent behavior across versions: set `usageEnabled=true` explicitly for the usage query, and for Codex / Grok Build put the key information (endpoint, key, model) in URL parameters too, not only in `config`. If your API is not the app's default format, cards imported on older versions will have the wrong format; you can add a hint next to the button asking users to upgrade CC Switch.

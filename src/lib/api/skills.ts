@@ -186,7 +186,6 @@ export interface SkillsShDiscoverableSkill {
 /** skills.sh 搜索结果 */
 export interface SkillsShSearchResult {
   skills: SkillsShDiscoverableSkill[];
-  totalCount: number;
   query: string;
 }
 
@@ -280,6 +279,31 @@ export const skillsApi = {
     return await invoke("uninstall_skill_unified", { id });
   },
 
+  /** 主副本已经不在、只剩记录的 Skill，返回 ID */
+  async getMissing(
+    target: ManagementTarget = { type: "local" },
+  ): Promise<string[]> {
+    if (target.type === "remote") {
+      return await remoteApi.getMissingSkills(target.profile, target.secret);
+    }
+    return await invoke("get_missing_skills");
+  },
+
+  /** 只移除主副本已经不在的 Skill 记录，返回实际移除的 ID */
+  async removeMissing(
+    ids: string[],
+    target: ManagementTarget = { type: "local" },
+  ): Promise<string[]> {
+    if (target.type === "remote") {
+      return await remoteApi.removeMissingSkills(
+        target.profile,
+        ids,
+        target.secret,
+      );
+    }
+    return await invoke("remove_missing_skills", { ids });
+  },
+
   /** 从备份恢复 Skill */
   async restoreBackup(
     backupId: string,
@@ -364,12 +388,17 @@ export const skillsApi = {
 
   /** 检查 Skills 更新，附带没读到的仓库 */
   async checkUpdates(
+    ids?: string[],
     target: ManagementTarget = { type: "local" },
   ): Promise<SkillUpdateCheckResult> {
     if (target.type === "remote") {
-      return await remoteApi.checkSkillUpdates(target.profile, target.secret);
+      return await remoteApi.checkSkillUpdates(
+        target.profile,
+        ids,
+        target.secret,
+      );
     }
-    return await invoke("check_skill_updates");
+    return await invoke("check_skill_updates", { ids });
   },
 
   /** 立即重新同步：按开关和当前同步方式把 Skill 重新投影到各应用目录 */
@@ -414,9 +443,8 @@ export const skillsApi = {
   async searchSkillsSh(
     query: string,
     limit: number,
-    offset: number,
   ): Promise<SkillsShSearchResult> {
-    return await invoke("search_skills_sh", { query, limit, offset });
+    return await invoke("search_skills_sh", { query, limit });
   },
 
   // ========== 仓库管理 ==========

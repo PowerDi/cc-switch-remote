@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect } from "react";
 import { getDisplaySecretValue } from "@/utils/providerConfigUtils";
+import { useTranslation } from "react-i18next";
 
 interface UseGeminiConfigStateProps {
   preferConfigModel?: boolean;
@@ -16,6 +17,7 @@ export function useGeminiConfigState({
   initialData,
   preferConfigModel = false,
 }: UseGeminiConfigStateProps) {
+  const { t } = useTranslation();
   const [geminiEnv, setGeminiEnvState] = useState("");
   const [geminiConfig, setGeminiConfigState] = useState("");
   const [geminiApiKey, setGeminiApiKey] = useState("");
@@ -141,18 +143,21 @@ export function useGeminiConfigState({
   ]);
 
   // 验证 Gemini Config JSON
-  const validateGeminiConfig = useCallback((value: string): string => {
-    if (!value.trim()) return ""; // 空值允许
-    try {
-      const parsed = JSON.parse(value);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return "";
+  const validateGeminiConfig = useCallback(
+    (value: string): string => {
+      if (!value.trim()) return ""; // 空值允许
+      try {
+        const parsed = JSON.parse(value);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return "";
+        }
+        return t("jsonEditor.mustBeObject");
+      } catch {
+        return t("jsonEditor.invalidJson");
       }
-      return "Config must be a JSON object";
-    } catch {
-      return "Invalid JSON format";
-    }
-  }, []);
+    },
+    [t],
+  );
 
   // 设置 env
   const setGeminiEnv = useCallback((value: string) => {
@@ -255,6 +260,7 @@ export function useGeminiConfigState({
 
       setGeminiEnv(envString);
       setGeminiConfig(configString);
+      setConfigError("");
 
       // 提取 API Key、Base URL 和 Model
       if (typeof env.GEMINI_API_KEY === "string") {

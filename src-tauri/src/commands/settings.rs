@@ -349,10 +349,8 @@ async fn install_and_restart(
     #[cfg(not(target_os = "windows"))]
     {
         // macOS/Linux install() 会返回；先安装，避免安装失败时误停代理/撤回接管。
-        update.install(bytes).map_err(|e| {
-            log::error!("应用更新安装失败: {e}");
-            format!("安装更新失败: {e}")
-        })?;
+        crate::app_update::install_update(&update, &bytes)
+            .map_err(|e| format!("安装更新失败: {e}"))?;
 
         crate::save_window_state_before_exit(&app);
         crate::cleanup_before_exit(&app).await;
@@ -458,7 +456,49 @@ mod tests {
     }
 
     #[test]
-    fn save_settings_should_keep_the_existing_lightweight_mode() {
+    #[serial_test::serial]
+    fn frontend_save_keeps_latest_current_provider_of_every_app() {
+        use crate::app_config::AppType;
+        use crate::settings;
+
+        let _home = crate::test_support::TestHome::new();
+        let set_all = |id: Option<&str>| {
+            for app in AppType::all() {
+                settings::set_current_provider(&app, id).unwrap();
+            }
+        };
+        set_all(Some("old"));
+        // 没有当前供应商概念的应用写不进去，不用查。
+        let apps: Vec<AppType> = AppType::all()
+            .filter(|app| settings::get_current_provider(app).is_some())
+            .collect();
+        assert!(apps.contains(&AppType::Claude) && apps.contains(&AppType::Agy));
+        let mut stale = settings::get_settings_for_frontend();
+        stale.language = Some("en".into());
+
+        for target in [Some("new"), None] {
+            let merged = merge_settings_for_save(stale.clone(), &settings::get_settings());
+            // 切换也可能发生在命令合并快照之后、实际落盘之前。
+            set_all(target);
+            let state = crate::store::AppState::new(std::sync::Arc::new(
+                crate::Database::memory().unwrap(),
+            ));
+            settings::save_settings_with_state(&state, merged).unwrap();
+            settings::reload_settings().unwrap();
+            for app in &apps {
+                assert_eq!(
+                    settings::get_current_provider(app).as_deref(),
+                    target,
+                    "{}",
+                    app.as_str()
+                );
+            }
+            assert_eq!(settings::get_settings().language.as_deref(), Some("en"));
+        }
+    }
+
+    #[test]
+    fn save_settings_preserves_backend_owned_fields_and_omitted_sync_configs() {
         let existing = AppSettings {
             lightweight_mode: true,
             proxy_client_host: Some("172.25.144.1".to_string()),

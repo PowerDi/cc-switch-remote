@@ -22,11 +22,14 @@ const m = vi.hoisted(() => ({
   toggle: vi.fn(),
   bulkToggle: vi.fn(),
   uninstall: vi.fn(),
+  removeMissing: vi.fn(),
+  missing: [] as string[],
   importSkills: vi.fn(),
   installFromZip: vi.fn(),
   deleteBackup: vi.fn(),
   restoreBackup: vi.fn(),
   checkUpdates: vi.fn(),
+  checkSelectedUpdates: vi.fn(),
   updateSkill: vi.fn(),
   refetchBackups: vi.fn(),
   toastError: vi.fn(),
@@ -135,6 +138,14 @@ vi.mock("@/hooks/useSkills", () => {
       record("useUninstallSkill", target);
       return { mutateAsync: m.uninstall, isPending: false };
     },
+    useMissingSkills: (target: unknown) => {
+      record("useMissingSkills", target);
+      return { data: m.missing };
+    },
+    useRemoveMissingSkills: (target: unknown) => {
+      record("useRemoveMissingSkills", target);
+      return { mutateAsync: m.removeMissing, isPending: false };
+    },
     useScanUnmanagedSkills: (target: unknown) => {
       record("useScanUnmanagedSkills", target);
       return {
@@ -164,6 +175,14 @@ vi.mock("@/hooks/useSkills", () => {
         refetch: m.checkUpdates,
         isFetching: m.checking,
         dataUpdatedAt: 0,
+      };
+    },
+    useCheckSelectedSkillUpdates: (target: unknown) => {
+      record("useCheckSelectedSkillUpdates", target);
+      return {
+        mutateAsync: m.checkSelectedUpdates,
+        isPending: false,
+        supported: true,
       };
     },
     useUpdateSkill: (target: unknown) => {
@@ -250,6 +269,7 @@ async function openMenu(trigger: string, item: string) {
 describe("UnifiedSkillsPanel", () => {
   beforeEach(() => {
     m.installed = [];
+    m.missing = [];
     m.backups = [];
     m.updates = [];
     m.repoFailures = [];
@@ -275,6 +295,9 @@ describe("UnifiedSkillsPanel", () => {
       .mockReset()
       .mockImplementation(async ({ ids }) => ({ succeeded: ids, failed: [] }));
     m.uninstall.mockReset().mockResolvedValue({});
+    m.removeMissing
+      .mockReset()
+      .mockImplementation(async (ids: string[]) => ids);
     m.importSkills.mockReset().mockResolvedValue([]);
     m.deleteBackup.mockReset();
     m.restoreBackup.mockReset();
@@ -282,6 +305,9 @@ describe("UnifiedSkillsPanel", () => {
     m.checkUpdates
       .mockReset()
       .mockResolvedValue({ data: { updates: [], failures: [] } });
+    m.checkSelectedUpdates
+      .mockReset()
+      .mockResolvedValue({ updates: [], failures: [] });
     m.installFromZip.mockReset();
     m.updateSkill
       .mockReset()
@@ -670,6 +696,84 @@ describe("UnifiedSkillsPanel", () => {
     );
   });
 
+  it("offers to remove only the records whose files are gone", async () => {
+    m.installed = [
+      makeSkill(),
+      makeSkill({ id: "owner/repo:beta", name: "Beta", directory: "beta" }),
+    ];
+    // 查询结果可能比列表旧：已经不在列表里的 ID 不算
+    m.missing = ["owner/repo:beta", "owner/repo:already-removed"];
+    renderPanel();
+
+    expect(screen.getAllByText("skillsPage.missing.badge")).toHaveLength(1);
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.missing.review" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Beta")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Alpha Skill")).toBeNull();
+    expect(m.removeMissing).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      within(dialog).getByRole("button", {
+        name: "skillsPage.missing.confirmButton",
+      }),
+    );
+    await waitFor(() =>
+      expect(m.removeMissing).toHaveBeenCalledWith(["owner/repo:beta"]),
+    );
+    expect(m.uninstall).not.toHaveBeenCalled();
+    await waitFor(() => expect(m.toastSuccess).toHaveBeenCalled());
+  });
+
+  it("keeps Skills without files out of the normal uninstall in a mixed selection", async () => {
+    m.installed = [
+      makeSkill(),
+      makeSkill({ id: "owner/repo:beta", name: "Beta", directory: "beta" }),
+    ];
+    m.missing = ["owner/repo:beta"];
+    renderPanel();
+
+    for (const box of screen.getAllByRole("checkbox", {
+      name: "skillsPage.selectAria",
+    })) {
+      await userEvent.click(box);
+    }
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.bulk.uninstall" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("skillsPage.missing.uninstallNote");
+    await userEvent.click(
+      within(dialog).getByRole("button", {
+        name: "skillsPage.confirm.uninstallManyButton",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(m.uninstall).toHaveBeenCalledWith("owner/repo:alpha-skill"),
+    );
+    expect(m.uninstall).toHaveBeenCalledTimes(1);
+    expect(m.removeMissing).toHaveBeenCalledWith(["owner/repo:beta"]);
+  });
+
+  it("removes only the record when uninstalling a row whose files are gone", async () => {
+    m.installed = [makeSkill()];
+    m.missing = ["owner/repo:alpha-skill"];
+    renderPanel();
+
+    await openMenu("skillsPage.rowMoreAria", "skillsPage.uninstallEllipsis");
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "skillsPage.missing.confirmButton",
+      }),
+    );
+    await waitFor(() =>
+      expect(m.removeMissing).toHaveBeenCalledWith(["owner/repo:alpha-skill"]),
+    );
+    expect(m.uninstall).not.toHaveBeenCalled();
+  });
+
   it("filters to Skills with updates from the status filter and updates them after confirming", async () => {
     m.installed = [
       makeSkill({ id: "a", name: "A" }),
@@ -934,6 +1038,95 @@ describe("UnifiedSkillsPanel", () => {
     );
     await waitFor(() => expect(m.updateSkill).toHaveBeenCalledTimes(1));
     expect(m.updateSkill).toHaveBeenCalledWith("a");
+  });
+
+  describe("updating the selected Skills", () => {
+    const updateSelected = async (pickIndexes: number[]) => {
+      const picks = screen.getAllByRole("checkbox", {
+        name: "skillsPage.selectAria",
+      });
+      for (const pickIndex of pickIndexes) {
+        await userEvent.click(picks[pickIndex]);
+      }
+      const selectionBar = screen.getByText("skillsPage.bulk.selected")
+        .parentElement as HTMLElement;
+      await userEvent.click(
+        within(selectionBar).getByRole("button", { name: "skills.update" }),
+      );
+    };
+
+    beforeEach(() => {
+      m.installed = [
+        makeSkill({ id: "a", name: "A" }),
+        makeSkill({ id: "b", name: "B" }),
+      ];
+    });
+
+    it("checks Skills that have no known update, then updates the outdated ones", async () => {
+      m.updates = [{ id: "a", name: "A", remoteHash: "x" }];
+      m.checkSelectedUpdates.mockResolvedValueOnce({
+        updates: [{ id: "b", name: "B", remoteHash: "y" }],
+        failures: [],
+      });
+      renderPanel();
+
+      await updateSelected([0, 1]);
+
+      await waitFor(() => expect(m.updateSkill).toHaveBeenCalledTimes(2));
+      expect(m.checkSelectedUpdates).toHaveBeenCalledWith(["b"]);
+      expect(m.updateSkill.mock.calls).toEqual([["a"], ["b"]]);
+      expect(m.toastInfo).not.toHaveBeenCalled();
+    });
+
+    it("updates without another check when every selected Skill has a known update", async () => {
+      m.updates = [{ id: "a", name: "A", remoteHash: "x" }];
+      renderPanel();
+
+      await updateSelected([0]);
+
+      await waitFor(() => expect(m.updateSkill).toHaveBeenCalledWith("a"));
+      expect(m.checkSelectedUpdates).not.toHaveBeenCalled();
+    });
+
+    it("says there are no updates only after checking", async () => {
+      renderPanel();
+
+      await updateSelected([0]);
+
+      await waitFor(() =>
+        expect(m.toastInfo).toHaveBeenCalledWith(
+          "skillsPage.toast.noUpdatesInSelection",
+          expect.anything(),
+        ),
+      );
+      expect(m.checkSelectedUpdates).toHaveBeenCalledWith(["a"]);
+      expect(m.updateSkill).not.toHaveBeenCalled();
+    });
+
+    it("warns instead of saying there are no updates when the repository could not be read", async () => {
+      m.checkSelectedUpdates.mockResolvedValueOnce({
+        updates: [],
+        failures: [
+          {
+            owner: "owner",
+            name: "repo",
+            branch: "main",
+            error: "network down",
+          },
+        ],
+      });
+      renderPanel();
+
+      await updateSelected([0]);
+
+      await waitFor(() =>
+        expect(m.toastWarning).toHaveBeenCalledWith(
+          "skills.updatesIncomplete",
+          expect.anything(),
+        ),
+      );
+      expect(m.toastInfo).not.toHaveBeenCalled();
+    });
   });
 
   it("does not call everything up to date when a repository could not be read", async () => {

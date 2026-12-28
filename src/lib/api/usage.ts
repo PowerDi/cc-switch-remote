@@ -10,6 +10,7 @@ import type {
   RequestLog,
   LogFilters,
   ModelPricing,
+  ModelCatalogSource,
   ModelsDevSyncConfig,
   ModelsDevSyncState,
   PaginatedLogs,
@@ -367,6 +368,7 @@ export const usageApi = {
     return invoke("save_models_dev_sync_config", { config });
   },
 
+  // A null result means the selected catalog changed or automatic sync was disabled.
   recordModelsDevSyncResult: async (
     syncedAt: number | null,
     error: string | null,
@@ -381,6 +383,20 @@ export const usageApi = {
       );
     }
     return invoke("record_models_dev_sync_result", { syncedAt, error });
+  },
+
+  recordModelsDevCatalogSyncResult: async (
+    expectedSource: ModelCatalogSource,
+    force: boolean,
+    result:
+      | { status: "success"; syncedAt: number; entries: ModelPricing[] }
+      | { status: "failure"; error: string },
+  ): Promise<number | null> => {
+    return invoke("record_models_dev_sync_result", {
+      expectedSource,
+      force,
+      result,
+    });
   },
 
   deleteModelPricing: async (

@@ -2684,12 +2684,36 @@ export const remoteApi = {
     });
   },
 
+  getMissingSkills(
+    profile: RemoteHostProfile,
+    secret?: RemoteConnectionSecret,
+  ): Promise<string[]> {
+    return invoke<string[]>("remote_get_missing_skills", {
+      profile,
+      secret,
+    });
+  },
+
+  removeMissingSkills(
+    profile: RemoteHostProfile,
+    ids: string[],
+    secret?: RemoteConnectionSecret,
+  ): Promise<string[]> {
+    return invoke<string[]>("remote_remove_missing_skills", {
+      profile,
+      ids,
+      secret,
+    });
+  },
+
   checkSkillUpdates(
     profile: RemoteHostProfile,
+    ids?: string[],
     secret?: RemoteConnectionSecret,
   ): Promise<SkillUpdateCheckResult> {
     return invoke<SkillUpdateCheckResult>("remote_check_skill_updates", {
       profile,
+      ids,
       secret,
     });
   },

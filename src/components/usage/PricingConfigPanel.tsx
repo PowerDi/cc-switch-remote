@@ -24,12 +24,16 @@ import {
 } from "@/components/ui/select";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
-import { useModelPricing, useDeleteModelPricing } from "@/lib/query/usage";
+import {
+  useModelPricing,
+  useDeleteModelPricing,
+  usePricingSyncConfig,
+} from "@/lib/query/usage";
 import { TablePagination, useClientPagination } from "./TablePagination";
 import { proxyApi } from "@/lib/api/proxy";
 import type { ManagementTarget } from "@/lib/api/remote";
 import { LOCAL_MANAGEMENT_TARGET } from "@/lib/managementTarget";
-import type { ModelPricing } from "@/types/usage";
+import { normalizeModelCatalogSource, type ModelPricing } from "@/types/usage";
 import { cn } from "@/lib/utils";
 import { PricingEditModal } from "./PricingEditModal";
 import { ModelsDevAutoSyncPanel } from "./ModelsDevAutoSyncPanel";
@@ -360,6 +364,12 @@ export function PricingConfigPanel({
 } = {}) {
   const { t } = useTranslation();
   const { data: pricing, isLoading, error } = useModelPricing(target);
+  const { data: syncState } = usePricingSyncConfig();
+  const [isSwitchingSource, setIsSwitchingSource] = useState(false);
+  const catalogSource =
+    syncState && !isSwitchingSource
+      ? normalizeModelCatalogSource(syncState.config.source)
+      : undefined;
   const deleteMutation = useDeleteModelPricing(target);
   const [editingModel, setEditingModel] = useState<ModelPricing | null>(null);
   const [isAddingNew, setIsAddingNew] = useState(false);
@@ -394,7 +404,10 @@ export function PricingConfigPanel({
 
   return (
     <div className="flex flex-col gap-3 pt-3">
-      <ModelsDevAutoSyncPanel target={target} />
+      <ModelsDevAutoSyncPanel
+        target={target}
+        onSourceSavingChange={setIsSwitchingSource}
+      />
       <BillingDefaultsRow target={target} />
 
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -608,6 +621,7 @@ export function PricingConfigPanel({
       {pickerOpen && (
         <ModelsDevPickerDialog
           open={pickerOpen}
+          source={catalogSource}
           onClose={() => setPickerOpen(false)}
           onImported={() => setPickerOpen(false)}
         />

@@ -61,6 +61,7 @@ interface AddProviderDialogProps {
   modeView?: AppMode;
   /** 管理目标：本机走 Tauri，远端走 SSH helper。 */
   target?: ManagementTarget;
+  onOpenAuthCenter?: (target: AuthCenterTarget) => void;
 }
 
 export function AddProviderDialog(props: AddProviderDialogProps) {
@@ -100,6 +101,7 @@ function AddProviderPanel({
   onSubmit,
   modeView,
   target = LOCAL_MANAGEMENT_TARGET,
+  onOpenAuthCenter,
 }: AddProviderDialogProps) {
   const { t } = useTranslation();
   const configOnly = target.type === "remote" && isRemoteConfigOnlyApp(appId);
@@ -120,10 +122,8 @@ function AddProviderPanel({
       selectorCount.current -= 1;
     };
   }, []);
-  const stepState = useMemo<PresetStepState>(
-    () => ({ appId, step, setStep, host: pickerHost, registerSelector }),
-    [appId, step, pickerHost, registerSelector],
-  );
+  const [authSettingsTarget, setAuthSettingsTarget] =
+    useState<AuthCenterTarget | null>(null);
   const [universalFormOpen, setUniversalFormOpen] = useState(false);
   const [selectedUniversalPreset, setSelectedUniversalPreset] =
     useState<UniversalProviderPreset | null>(null);
@@ -179,8 +179,6 @@ function AddProviderPanel({
     },
     [formSessionToken],
   );
-  const [authSettingsTarget, setAuthSettingsTarget] =
-    useState<AuthCenterTarget | null>(null);
 
   useEffect(() => {
     setAuthSettingsTarget(null);
@@ -196,7 +194,7 @@ function AddProviderPanel({
     unknown
   > | null>(null);
   const [claudeBaseLoaded, setClaudeBaseLoaded] = useState(false);
-  // Codex、Gemini CLI、Grok Build：表单把预设投影到当前配置文件上显示，投影结果就是保存时
+  // Codex、Gemini CLI、Grok Build、Antigravity：表单把预设投影到当前配置文件上显示，投影结果就是保存时
   // 三方比较的底（投影进行中或失败时为 null，保存只存供应商）。投影成它的草稿一起留着，
   // 后端按草稿分开预设带的字段和从 live 带进来的字段。
   const [draftEditorBaseState, setDraftEditorBaseState] = useState<{
@@ -261,6 +259,29 @@ function AddProviderPanel({
     onOpenChange(false);
   }, [onOpenChange, formSessionToken]);
 
+  const handleOpenAuthCenter = useCallback(
+    (target: AuthCenterTarget) => {
+      if (onOpenAuthCenter) {
+        closeDialog();
+        onOpenAuthCenter(target);
+      } else {
+        setAuthSettingsTarget(target);
+      }
+    },
+    [onOpenAuthCenter, closeDialog],
+  );
+
+  const stepState = useMemo<PresetStepState>(
+    () => ({
+      appId,
+      step,
+      setStep,
+      host: pickerHost,
+      registerSelector,
+      openAuthCenter: handleOpenAuthCenter,
+    }),
+    [appId, step, pickerHost, registerSelector, handleOpenAuthCenter],
+  );
   const handlePanelClose = useCallback(() => {
     if (authSettingsTarget) {
       setAuthSettingsTarget(null);
@@ -273,22 +294,6 @@ function AddProviderPanel({
     }
     closeDialog();
   }, [authSettingsTarget, closeDialog, step]);
-  const [formReadyState, setFormReadyState] = useState({
-    token: formSessionToken,
-    ready: !appHas(appId, "piFamily"),
-  });
-  const isFormReady =
-    formReadyState.token === formSessionToken
-      ? formReadyState.ready
-      : !appHas(appId, "piFamily");
-  const handleSubmitReadyChange = useCallback(
-    (ready: boolean) => {
-      if (currentFormSessionToken.current === formSessionToken) {
-        setFormReadyState({ token: formSessionToken, ready });
-      }
-    },
-    [formSessionToken],
-  );
 
   const handleUniversalProviderSave = useCallback(
     async (provider: UniversalProvider) => {
@@ -595,7 +600,7 @@ function AddProviderPanel({
           form="provider-form"
           variant="solid"
           size="regular"
-          disabled={isFormSubmitting || !isFormReady}
+          disabled={isFormSubmitting}
         >
           {isFormSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
           {t("common.add")}
@@ -615,7 +620,6 @@ function AddProviderPanel({
       onCancel={closeDialog}
       onManageAuthAccounts={configOnly ? undefined : setAuthSettingsTarget}
       onSubmittingChange={handleSubmittingChange}
-      onSubmitReadyChange={handleSubmitReadyChange}
       onAccountLoginChange={handleAccountLoginChange}
       showButtons={false}
       claudeLiveBase={

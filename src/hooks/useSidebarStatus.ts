@@ -15,7 +15,9 @@ import * as authApi from "@/lib/api/auth";
 import type { ManagedAuthProvider } from "@/lib/api/auth";
 import { useProxyStatusQuery } from "@/lib/query/proxy";
 import { proxyApi } from "@/lib/api/proxy";
+import { useSettingsQuery } from "@/lib/query";
 import { useUsageSummary } from "@/lib/query/usage";
+import { resolveAuthSections } from "@/components/settings/auth/authSectionOrder";
 import { parseFiniteNumber } from "@/components/usage/format";
 import type { UsageRangeSelection } from "@/types/usage";
 import type { AppMode } from "@/types/proxy";
@@ -42,7 +44,22 @@ export function useSidebarStatus(
 ) {
   const targetKey = getManagementTargetKey(target);
   const epoch = useTargetConnectionEpoch(target);
+  const { data: settings } = useSettingsQuery(target);
   const { data: proxyStatus } = useProxyStatusQuery(target);
+  const visibleAuthTargets = useMemo(() => {
+    const { visibleSections } = resolveAuthSections({
+      visibleApps: settings?.visibleApps,
+      appOrder: settings?.appOrder,
+      authSectionOrder: settings?.authSectionOrder,
+      hiddenAuthSections: settings?.hiddenAuthSections,
+    });
+    return new Set<string>(visibleSections.map((section) => section.target));
+  }, [
+    settings?.visibleApps,
+    settings?.appOrder,
+    settings?.authSectionOrder,
+    settings?.hiddenAuthSections,
+  ]);
   // 和应用页的模式行同一份数据（["providers", app, "mode"]），进出模式时一起刷新
   const modeQueries = useQueries({
     queries: ROUTE_MODE_APP_IDS.map((app) => ({
@@ -69,8 +86,12 @@ export function useSidebarStatus(
         ["managed-auth-status", provider, targetKey],
         epoch,
       ),
-      queryFn: () => authApi.authGetStatus(provider, target),
+      queryFn: () =>
+        target.type === "local"
+          ? authApi.authGetStatus(provider)
+          : authApi.authGetStatus(provider, target),
       staleTime: 60_000,
+      enabled: visibleAuthTargets.has(provider),
     })),
   });
 
@@ -102,10 +123,15 @@ export function useSidebarStatus(
   const todayRequests = todaySummary?.totalRequests ?? 0;
   const todayHitRate = todaySummary?.cacheHitRate ?? 0;
 
-  const authNeedsAttention = authStatuses.some((query) =>
-    query.data?.accounts.some(
-      (account) => account.requires_reauth || account.reauth_required === true,
-    ),
+  const authNeedsAttention = authStatuses.some(
+    (query, index) =>
+      visibleAuthTargets.has(MANAGED_AUTH_PROVIDERS[index]) &&
+      Boolean(
+        query.data?.accounts.some(
+          (account) =>
+            account.requires_reauth || account.reauth_required === true,
+        ),
+      ),
   );
 
   return {

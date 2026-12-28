@@ -4,7 +4,7 @@
 <dict>
   <!-- OS bundle metadata is numeric; application/updater semver retains -remote.N. -->
   <key>CFBundleShortVersionString</key>
-  <string>4.0.52</string>
+  <string>4.0.63</string>
   <!-- Keep system menus in sync with the languages in src/i18n/languages.ts. -->
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>

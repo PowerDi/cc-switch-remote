@@ -707,6 +707,46 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
+    fn skills_missing_and_selected_checks_dispatch_in_an_isolated_home() {
+        use crate::test_support::TestHome;
+        use serde_json::json;
+        let _home = TestHome::new();
+        let call =
+            |args: &[&str]| run_command(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let status = call(&["status"]);
+        let capabilities = status["data"]["capabilities"].as_array().unwrap();
+        for capability in ["skills-missing", "skills-selected-update"] {
+            assert!(capabilities.contains(&json!(capability)));
+        }
+        for args in [
+            vec!["skills", "missing"],
+            vec!["skills", "remove-missing", r#"["absent"]"#],
+        ] {
+            let response = call(&args);
+            assert_eq!(response["ok"], true, "{response}");
+            assert_eq!(response["data"], json!([]));
+        }
+        for args in [
+            vec!["skills", "check-updates"],
+            vec!["skills", "check-updates", r#"["absent"]"#],
+        ] {
+            let response = call(&args);
+            assert_eq!(response["ok"], true, "{response}");
+            assert_eq!(response["data"]["updates"], json!([]));
+            assert_eq!(response["data"]["failures"], json!([]));
+        }
+        for (command, code) in [
+            ("check-updates", "skill_check_updates_failed"),
+            ("remove-missing", "skill_remove_missing_failed"),
+        ] {
+            let response = call(&["skills", command, "{}"]);
+            assert_eq!(response["ok"], false);
+            assert_eq!(response["error"]["code"], code);
+        }
+    }
+
+    #[test]
     fn status_advertises_opencode_runtime_models_only_with_dispatch_support() {
         let response = run_command(&["status".to_string()]);
         let capabilities = response
@@ -4333,8 +4373,39 @@ pub(crate) fn run_command(args: &[String]) -> Value {
                 }
             }
         }
+        [group, cmd] if group == "skills" && cmd == "missing" => {
+            match commands::list_missing_skills() {
+                Ok(value) => serde_json::to_value(types::ok(value)).expect("serialize missing skills"),
+                Err(message) => {
+                    serde_json::to_value(types::err::<()>("skill_missing_failed", message))
+                        .expect("serialize missing skills error")
+                }
+            }
+        }
+        [group, cmd, ids_json] if group == "skills" && cmd == "remove-missing" => {
+            match commands::remove_missing_skills(ids_json) {
+                Ok(value) => {
+                    serde_json::to_value(types::ok(value)).expect("serialize removed missing skills")
+                }
+                Err(message) => {
+                    serde_json::to_value(types::err::<()>("skill_remove_missing_failed", message))
+                        .expect("serialize remove missing skills error")
+                }
+            }
+        }
+        [group, cmd, ids_json] if group == "skills" && cmd == "check-updates" => {
+            match commands::check_skill_updates(Some(ids_json)) {
+                Ok(value) => {
+                    serde_json::to_value(types::ok(value)).expect("serialize skill updates")
+                }
+                Err(message) => {
+                    serde_json::to_value(types::err::<()>("skill_check_updates_failed", message))
+                        .expect("serialize skill updates error")
+                }
+            }
+        }
         [group, cmd] if group == "skills" && cmd == "check-updates" => {
-            match commands::check_skill_updates() {
+            match commands::check_skill_updates(None) {
                 Ok(value) => {
                     serde_json::to_value(types::ok(value)).expect("serialize skill updates")
                 }

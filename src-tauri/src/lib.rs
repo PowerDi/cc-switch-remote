@@ -43,8 +43,12 @@ mod linux_fix;
 #[cfg(target_os = "linux")]
 mod linux_rendering;
 #[cfg(target_os = "linux")]
+mod linux_rpm_update;
+#[cfg(target_os = "linux")]
 mod linux_window_geometry;
 pub mod live;
+#[cfg(target_os = "macos")]
+mod macos_tray_menu;
 #[cfg(target_os = "macos")]
 mod macos_tray_window;
 mod mcode_config;
@@ -84,6 +88,8 @@ mod tray_panel;
 mod usage_events;
 mod usage_script;
 mod window_fit;
+#[cfg(target_os = "windows")]
+mod windows_launch_guard;
 mod workbuddy_config;
 mod zcode_config;
 
@@ -111,7 +117,7 @@ pub use services::{
         reapply_current_codex_official_live, reapply_current_codex_third_party_live, EditorSave,
     },
     skill::{migrate_skills_to_ssot, ImportSkillSelection},
-    ConfigService, McpService, PromptService, ProviderService, SkillService,
+    McpService, PromptService, ProviderService, SkillService,
 };
 pub use settings::{update_settings, AppSettings, WorkBuddyEdition};
 pub use store::AppState;
@@ -469,6 +475,9 @@ fn handle_second_instance(app: &tauri::AppHandle, args: Vec<String>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    windows_launch_guard::maybe_relaunch_without_redirection_guard();
+
     // WebKit caches its process-wide renderer settings before creating the first view.
     #[cfg(target_os = "linux")]
     let rendering = linux_rendering::configure_environment();
@@ -594,11 +603,13 @@ pub fn run() {
         .setup(|app| {
             let _ = rustls::crypto::ring::default_provider().install_default();
 
-            // 预先刷新 Store 覆盖配置，确保后续路径读取正确（日志/数据库等）
+            // 先确定覆盖目录并完成首次复制，避免提前创建空目录跳过迁移。
             app_store::refresh_app_config_dir_override(app.handle());
-            if let Err(e) = crate::config::ensure_remote_app_config_dir_initialized() {
-                eprintln!("初始化 cc-switch-remote 配置目录失败: {e}");
-            }
+            crate::config::ensure_remote_app_config_dir_initialized()?;
+            #[cfg(unix)]
+            crate::config::ensure_private_default_app_config_dir(
+                &crate::config::get_default_app_config_dir(),
+            )?;
             panic_hook::init_app_config_dir(crate::config::get_app_config_dir());
 
             // 初始化日志（输出到 <app_config_dir>/logs/cc-switch.log）
@@ -870,7 +881,7 @@ pub fn run() {
                 Err(e) => log::warn!("✗ Failed to read skills migration flag: {e}"),
             }
 
-            // 1.5. 自动导入 live 配置 + seed 官方预设供应商（Claude / Codex / Gemini）
+            // 1.5. 自动导入 live 配置 + seed 官方预设供应商（Claude / Claude Desktop / Codex / Gemini / Grok Build）
             //
             // 先 import 后 seed 是有意为之：先把用户手动配置的 settings.json / auth.json / .env
             // 落成 "default" provider 设为 current，再追加官方预设（is_current=false）。
@@ -1308,6 +1319,8 @@ pub fn run() {
             }
 
             let _tray = tray_builder.build(app)?;
+            #[cfg(target_os = "macos")]
+            macos_tray_menu::install(&_tray);
             #[cfg(target_os = "windows")]
             tray_compat::install(app.handle());
             crate::services::auto_sync::start_worker::<
@@ -1319,6 +1332,7 @@ pub fn run() {
             );
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
             app.manage(app_state);
+            app.manage(services::desktop_app::DesktopApps::default());
             app.manage(services::kimi_oauth::KimiOAuthManager::default());
             app.manage(commands::QoderAuthState::default());
 
@@ -1465,19 +1479,19 @@ pub fn run() {
                 }
                 // 启动流程走完：托盘这时才开始报「路由服务没在运行」，并记下退回直连的应用。
                 crate::tray::mark_startup_settled(&app_handle);
-                // Windows 上 AGY 扫描 skills 目录会跳过目录联接/符号链接，后台把存量链接修复为真实目录。
-                #[cfg(windows)]
+                // AGY 读不了链接进 skills 目录的技能（Windows 扫描时跳过，agy 1.5.29 起读文件被拦），
+                // 后台把旧版本建的链接修复为真实目录。
                 {
                     let db_for_agy_skills = state.db.clone();
                     tauri::async_runtime::spawn_blocking(move || {
-                        match crate::services::SkillService::repair_windows_agy_skill_links(
+                        match crate::services::SkillService::repair_agy_skill_links(
                             &db_for_agy_skills,
                         ) {
                             Ok(count) if count > 0 => {
-                                log::info!("✓ Windows AGY Skill 链接自愈完成，共修复 {count} 个");
+                                log::info!("✓ AGY Skill 链接自愈完成，共修复 {count} 个");
                             }
                             Ok(_) => {}
-                            Err(e) => log::warn!("Windows AGY Skill 链接自愈失败: {e}"),
+                            Err(e) => log::warn!("AGY Skill 链接自愈失败: {e}"),
                         }
                     });
                 }
@@ -1485,6 +1499,14 @@ pub fn run() {
                 crate::services::provider::codex_official_models::start_background_checks(
                     state.inner().clone(),
                 );
+                // 为本机已保存的官方账号补齐卡片，保留其他设备同步来的卡片配置。
+                let sync_handle = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    crate::commands::official_cards_sync::sync_all_official_account_cards_on_startup(
+                        &sync_handle,
+                    )
+                    .await;
+                });
 
                 // Backup and log maintenance can hold the database lock for a
                 // long time. Keep disk work off both the UI and async workers.
@@ -1529,10 +1551,15 @@ pub fn run() {
                                     log::warn!("Usage cost startup backfill failed: {error}");
                                 }
                             }
-                            if !crate::settings::get_settings().session_auto_sync_enabled {
-                                return crate::services::session_usage::SessionSyncResult::default();
-                            }
-                            crate::services::session_usage::sync_all_unlocked(&db)
+                            let result = if crate::settings::get_settings().session_auto_sync_enabled {
+                                crate::services::session_usage::sync_all_unlocked(&db)
+                            } else {
+                                crate::services::session_usage::SessionSyncResult::default()
+                            };
+                            // 仅在低频后台定时同步与启动回填结束后回收 SQLite 页缓存，
+                            // 不影响前台用量页高频自动刷新的热缓存。
+                            db.shrink_memory();
+                            result
                         });
                         match task.await {
                             Ok(result) if !result.errors.is_empty() => {
@@ -1579,14 +1606,16 @@ pub fn run() {
                 // 放在装饰设置之后，按最终的窗口外框计算。
                 #[cfg(not(target_os = "linux"))]
                 window_fit::fit_to_work_area(&window);
-                // 上次退出时在轻量模式：照旧只留托盘。由深链接冷启动的要给用户看导入对话框，正常启动。
+                // 上次退出时在轻量模式 / 开了静默启动：照旧只留托盘。由深链接冷启动的要给用户看
+                // 导入对话框，两种都按正常启动处理：上面 get_current 已经显示过窗口，在 Windows /
+                // Linux 上是同步显示的，这里再 hide 就会把导入对话框藏起来。
                 if settings.lightweight_mode && !startup_deeplink {
                     if let Err(e) = crate::lightweight::enter_lightweight_mode(app.handle()) {
                         log::error!("启动时恢复轻量模式失败: {e}");
                     } else {
                         log::info!("上次退出时在轻量模式，启动后已恢复");
                     }
-                } else if settings.silent_startup {
+                } else if settings.silent_startup && !startup_deeplink {
                     // 静默启动模式：保持窗口隐藏
                     if window.hide().is_ok() {
                         let _ = window.emit("main-window-visibility-changed", ());
@@ -1616,7 +1645,6 @@ pub fn run() {
                 }
             }
 
-
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1633,6 +1661,8 @@ pub fn run() {
             commands::import_default_config,
             commands::get_claude_desktop_status,
             commands::get_agy_desktop_status,
+            commands::get_dsh_desktop_status,
+            commands::get_opencode_desktop_status,
             commands::get_agy_admin_gateway_path,
             commands::get_claude_desktop_default_routes,
             commands::import_claude_desktop_providers_from_claude,
@@ -1640,6 +1670,8 @@ pub fn run() {
             commands::ensure_grokbuild_official_provider,
             commands::get_config_status,
             commands::is_desktop_app_installed,
+            commands::get_desktop_app_status,
+            commands::restart_desktop_app,
             commands::get_config_dir,
             commands::pick_directory,
             commands::open_external,
@@ -1687,7 +1719,6 @@ pub fn run() {
             commands::apply_claude_plugin_config,
             commands::apply_claude_onboarding_skip,
             commands::clear_claude_onboarding_skip,
-            // Claude MCP management
             // usage query
             commands::queryProviderUsage,
             commands::testUsageScript,
@@ -1699,9 +1730,9 @@ pub fn run() {
             commands::get_xai_oauth_quota,
             commands::get_coding_plan_quota,
             commands::get_balance,
-            // New MCP via config.json (SSOT)
-            // Unified MCP management
+            // Unified MCP management (SQLite SSOT)
             commands::get_mcp_servers,
+            commands::scan_unmanaged_mcp_servers,
             commands::get_unreadable_mcp_servers,
             commands::start_mcp_connectivity_checks,
             commands::cancel_mcp_connectivity_checks,
@@ -1805,6 +1836,8 @@ pub fn run() {
             commands::delete_skill_backup,
             commands::install_skill_unified,
             commands::uninstall_skill_unified,
+            commands::get_missing_skills,
+            commands::remove_missing_skills,
             commands::restore_skill_backup,
             commands::toggle_skill_app,
             commands::scan_unmanaged_skills,
@@ -1819,7 +1852,7 @@ pub fn run() {
             commands::open_cc_switch_skills_dir,
             commands::open_skill_dir,
             commands::search_skills_sh,
-            // Skill management (legacy API compatibility)
+            // Skill repository / token / ZIP management
             commands::get_skill_repos,
             commands::add_skill_repo,
             commands::remove_skill_repo,
@@ -1858,6 +1891,7 @@ pub fn run() {
             commands::set_pricing_model_source,
             commands::get_proxy_stack,
             commands::set_proxy_stack_member,
+            commands::set_proxy_stack_role_bindings,
             commands::adopt_codex_stack_catalog,
             commands::restart_codex_app_server_daemon,
             commands::acknowledge_codex_stale_clients,
@@ -1881,12 +1915,12 @@ pub fn run() {
             commands::get_request_detail,
             commands::get_model_pricing,
             commands::update_model_pricing,
-            commands::update_model_pricing_batch,
             commands::delete_model_pricing,
             commands::get_models_dev_sync_config,
             commands::save_models_dev_sync_config,
             commands::record_models_dev_sync_result,
             commands::fetch_models_dev,
+            commands::fetch_modelinfo_dev,
             // Session usage sync
             commands::sync_session_usage,
             commands::rebuild_codex_usage,
@@ -1911,6 +1945,7 @@ pub fn run() {
             commands::launch_session_terminal,
             commands::get_tool_versions,
             commands::run_tool_lifecycle_action,
+            commands::get_install_manager_availability,
             commands::prepare_tool_uninstall,
             commands::probe_tool_installations,
             commands::list_tool_installations,
@@ -2112,11 +2147,19 @@ pub fn run() {
             commands::remote_scan_unmanaged_skills,
             commands::remote_import_skills_from_apps,
             commands::remote_discover_available_skills,
+            commands::remote_get_missing_skills,
+            commands::remote_remove_missing_skills,
             commands::remote_check_skill_updates,
             commands::remote_update_skill,
             commands::remote_get_skill_repos,
             commands::remote_add_skill_repo,
             commands::remote_remove_skill_repo,
+            commands::get_tool_installation_reports,
+            commands::get_preferred_tool_installation,
+            commands::set_preferred_tool_installation,
+            commands::get_tool_installation_updates,
+            commands::get_official_claude_desktop_installation,
+            commands::get_official_workbuddy_installation,
             // Provider terminal
             commands::open_provider_terminal,
             // Universal Provider management
@@ -2310,9 +2353,20 @@ pub fn run() {
         // macOS ⌘Q、Dock「退出」、注销关机走系统 terminate，不发 ExitRequested、只发
         // RunEvent::Exit，回调一返回进程就结束，只能在这里同步补做退出清理。重启也会走到
         // 这里，照上面 DeferToTauriRestart 的约定交还 Tauri 默认流程，不清理。
+        //
+        // Windows 上来源是 WM_ENDSESSION（关机、注销、安装程序经 Restart Manager 要求关闭），
+        // 回调返回后进程不一定结束：Restart Manager 只发消息，等应用自己退出。而 tao 0.34
+        // 这时已把事件循环标成 Destroyed，下一条窗口消息就 panic「cannot move state from
+        // Destroyed」，或者留下没有窗口和托盘的进程（#6150）。所以清理完自己退出。
+        // 各插件的 Exit 钩子（保存窗口状态等）在本回调之前已经跑完。
         if matches!(event, RunEvent::Exit) {
             if !RESTART_REQUESTED.load(Ordering::SeqCst) {
                 cleanup_before_system_exit(app_handle);
+                if cfg!(target_os = "windows") {
+                    remove_tray_icon_before_exit(app_handle);
+                    log::info!("系统要求退出，清理结束，退出应用");
+                    std::process::exit(0);
+                }
             } else {
                 checkpoint_before_restart(app_handle);
             }
@@ -2370,9 +2424,13 @@ pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
 /// 切换写入墓碑那一刻算，指回直连、停代理花掉的时间也算在里面，所以不会再叠加 3 秒：最坏
 /// 是两者取大（5 秒）再加写几个文件。只有真写了墓碑、而且是切换后 3 秒内退出才会等。
 /// 超时也不弄坏文件：空值留着（Claude Code 读到等于没设），下次启动接着删。
-const SYSTEM_EXIT_CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+///
+/// Windows 只等 4 秒：主线程约 5 秒不处理消息，系统就判定应用无响应，关机时可能直接结束它。
+/// 指回直连排在停代理前面，通常早已做完；赶不上的只是等代理的连接收尾和上面的墓碑清理。
+const SYSTEM_EXIT_CLEANUP_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(target_os = "windows") { 4 } else { 8 });
 
-/// 系统直接终止应用时（macOS ⌘Q、Dock「退出」、注销关机）的退出清理。
+/// 系统直接终止应用时（macOS ⌘Q、Dock「退出」、注销关机，Windows 的 WM_ENDSESSION）的退出清理。
 ///
 /// 这条路没有 `ExitRequested` 可以 `prevent_exit()` 再异步清理，只能在主线程上等清理做完。
 /// 清理放到异步运行时的线程上跑、主线程限时等：万一里面有步骤要等主线程，超时后照常退出，

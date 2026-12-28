@@ -132,7 +132,7 @@ describe.each(targets)("Skills lifecycle ($type)", (target) => {
     { action: "restore", fails: false, collections: ["installed", "backups"] },
     { action: "restore", fails: true, collections: ["installed", "backups"] },
     { action: "uninstall", fails: true, collections: ["backups", "unmanaged"] },
-    { action: "update", fails: true, collections: ["backups"] },
+    { action: "update", fails: true, collections: ["backups", "missing"] },
     { action: "deleteBackup", fails: true, collections: ["backups"] },
   ] as const)(
     "$action (failure=$fails) stays pending until affected caches refresh",
@@ -193,7 +193,14 @@ describe.each(targets)("Skills lifecycle ($type)", (target) => {
       );
       expect(result.current[action].isPending).toBe(true);
       expect(invalidate.mock.calls).toEqual(
-        collections.map((collection) => [{ queryKey: key(collection) }]),
+        collections.map((collection) => [
+          {
+            queryKey:
+              collection === "missing"
+                ? [...key("installed"), "missing"]
+                : key(collection),
+          },
+        ]),
       );
       await act(async () => {
         release();

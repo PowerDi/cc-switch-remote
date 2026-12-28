@@ -2,14 +2,14 @@
   "schemaVersion": 2,
   "repository": "PowerDi/cc-switch-remote",
   "current": {
-    "upstreamVersion": "4.0.52",
-    "upstreamCommit": "74136b06f997d59f3f5847bb4529596e30b52ba9",
+    "upstreamVersion": "4.0.63",
+    "upstreamCommit": "8bd49eb5993e3e291353d111dc171e35b515ff4c",
     "remoteRevision": 1,
-    "releaseTag": "remote-v4.0.52-r1",
-    "packageVersion": "4.0.52-remote.1",
+    "releaseTag": "remote-v4.0.63-r1",
+    "packageVersion": "4.0.63-remote.1",
     "status": "unreleased",
-    "releaseReady": true,
-    "notesFile": "docs/release-notes/remote-v4.0.52-r1-remote-zh.md"
+    "releaseReady": false,
+    "notesFile": "docs/release-notes/remote-v4.0.63-r1-remote-zh.md"
   },
   "migration": {
     "decision": "manual-client-reinstall",
@@ -96,6 +96,15 @@
       "upstreamVersion": "4.0.21",
       "upstreamCommit": "c4db63c60d2a1ddcb4bd9f81152b9c6126413659",
       "remoteRevision": 2,
+      "status": "published"
+    },
+    {
+      "releaseTag": "remote-v4.0.52-r1",
+      "packageVersion": "4.0.52-remote.1",
+      "releaseCommit": "7d24f7494d513ffe0543f9a67b2c3b972f49f019",
+      "upstreamVersion": "4.0.52",
+      "upstreamCommit": "74136b06f997d59f3f5847bb4529596e30b52ba9",
+      "remoteRevision": 1,
       "status": "published"
     }
   ]

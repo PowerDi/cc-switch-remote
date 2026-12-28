@@ -87,9 +87,9 @@ fn portable_zip_url(version: &str, arm64: bool) -> Option<String> {
 #[cfg(test)]
 #[test]
 fn portable_download_matches_remote_workflow() {
-    assert_eq!(portable_zip_url("4.0.52-remote.1",false).as_deref(),Some("https://github.com/PowerDi/cc-switch-remote/releases/download/remote-v4.0.52-r1/CC-Switch-Remote-remote-v4.0.52-r1-Windows-Portable.zip"));
-    assert!(portable_zip_url("4.0.52", false).is_none());
-    assert!(portable_zip_url("4.0.52-remote.1", true).is_none());
+    assert_eq!(portable_zip_url("4.0.63-remote.1",false).as_deref(),Some("https://github.com/PowerDi/cc-switch-remote/releases/download/remote-v4.0.63-r1/CC-Switch-Remote-remote-v4.0.63-r1-Windows-Portable.zip"));
+    assert!(portable_zip_url("4.0.63", false).is_none());
+    assert!(portable_zip_url("4.0.63-remote.1", true).is_none());
 }
 
 #[tauri::command]
@@ -149,12 +149,31 @@ pub async fn prepare_tool_uninstall(
 }
 
 #[tauri::command]
+pub async fn get_tool_installation_updates(
+    tool: String,
+    path: Option<std::path::PathBuf>,
+    include_latest: Option<bool>,
+) -> Result<Vec<ToolInstallationUpdate>, String> {
+    crate::tool_environment::get_tool_installation_updates(tool, path, include_latest).await
+}
+
+#[tauri::command]
+pub async fn get_install_manager_availability(
+    methods: Vec<InstallMethod>,
+) -> Result<HashMap<String, bool>, String> {
+    crate::tool_environment::get_install_manager_availability(methods).await
+}
+
+#[tauri::command]
 pub async fn run_tool_lifecycle_action(
     app: AppHandle,
     tools: Vec<String>,
     action: String,
     wsl_shell_by_tool: Option<HashMap<String, WslShellPreferenceInput>>,
     uninstall_plan: Option<ToolUninstallPlan>,
+    update_plan: Option<ToolUpdatePlan>,
+    confirmed_update: Option<String>,
+    install_method: Option<InstallMethod>,
 ) -> Result<(), String> {
     crate::tool_environment::run_tool_lifecycle_action(
         ToolLifecycleProgress::from_app(app, &normalize_requested_tools(&tools)),
@@ -162,6 +181,9 @@ pub async fn run_tool_lifecycle_action(
         action,
         wsl_shell_by_tool,
         uninstall_plan,
+        update_plan,
+        confirmed_update,
+        install_method,
     )
     .await
 }
@@ -169,8 +191,17 @@ pub async fn run_tool_lifecycle_action(
 #[tauri::command]
 pub async fn probe_tool_installations(
     tools: Vec<String>,
+    native_only: Option<bool>,
+    install_method: Option<InstallMethod>,
+    include_latest: Option<bool>,
 ) -> Result<Vec<ToolInstallationReport>, String> {
-    crate::tool_environment::probe_tool_installations(tools).await
+    crate::tool_environment::probe_tool_installations(
+        tools,
+        native_only,
+        install_method,
+        include_latest,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -178,6 +209,41 @@ pub async fn list_tool_installations(
     tools: Vec<String>,
 ) -> Result<Vec<ToolInstallationOverview>, String> {
     crate::tool_environment::list_tool_installations(tools).await
+}
+
+#[tauri::command]
+pub async fn get_tool_installation_reports(
+    tools: Vec<String>,
+) -> Result<Vec<ToolInstallationReport>, String> {
+    crate::tool_environment::get_tool_installation_reports(tools).await
+}
+
+#[tauri::command]
+pub async fn get_preferred_tool_installation(
+    tool: String,
+) -> Result<PreferredToolInstallation, String> {
+    crate::tool_environment::get_preferred_tool_installation(tool).await
+}
+
+#[tauri::command]
+pub async fn set_preferred_tool_installation(
+    tool: String,
+    path: Option<String>,
+    enabled: Option<bool>,
+) -> Result<PreferredToolInstallation, String> {
+    crate::tool_environment::set_preferred_tool_installation(tool, path, enabled).await
+}
+
+#[tauri::command]
+pub async fn get_official_claude_desktop_installation() -> Option<OfficialDesktopInstallation> {
+    crate::tool_environment::get_official_claude_desktop_installation().await
+}
+
+#[tauri::command]
+pub async fn get_official_workbuddy_installation(
+    edition: crate::workbuddy_config::WorkBuddyEdition,
+) -> Option<OfficialDesktopInstallation> {
+    crate::tool_environment::get_official_workbuddy_installation(edition).await
 }
 
 /// theme: "dark" | "light" | "system"
@@ -192,4 +258,34 @@ pub async fn set_window_theme(window: tauri::Window, theme: String) -> Result<()
     };
 
     window.set_theme(tauri_theme).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn external_url_whitelist() {
+        assert_eq!(
+            validate_external_url("https://example.com/a").unwrap(),
+            "https://example.com/a"
+        );
+        assert!(validate_external_url("http://localhost:3000").is_ok());
+        assert!(validate_external_url("mailto:a@example.com").is_ok());
+        assert_eq!(
+            validate_external_url("example.com/docs").unwrap(),
+            "https://example.com/docs"
+        );
+        for bad in [
+            "javascript:alert(1)",
+            "JavaScript:alert(1)",
+            " javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,<script>alert(1)</script>",
+            "vscode://open",
+            "https://",
+            "",
+        ] {
+            assert!(validate_external_url(bad).is_err(), "{bad}");
+        }
+    }
 }

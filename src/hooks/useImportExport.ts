@@ -292,11 +292,6 @@ export function useImportExport(
       const destination = await settingsApi.saveFileDialog(defaultName);
       if (!isCurrent(generation)) return;
       if (!destination) {
-        toast.error(
-          t("settings.selectFileFailed", {
-            defaultValue: "请选择 SQL 备份保存路径",
-          }),
-        );
         return;
       }
 

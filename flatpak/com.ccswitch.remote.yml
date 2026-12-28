@@ -1,7 +1,7 @@
 id: com.ccswitch.remote
 
 runtime: org.gnome.Platform
-runtime-version: '46'
+runtime-version: "46"
 sdk: org.gnome.Sdk
 
 command: cc-switch-remote
@@ -78,7 +78,7 @@ modules:
   - name: cc-switch-remote
     buildsystem: simple
     sources:
-      # Placed in flatpak/ directory by CI or local build script
+      # Placed in flatpak/ directory by the local build steps (see flatpak/README.md)
       - type: file
         path: cc-switch-remote.deb
       - type: file

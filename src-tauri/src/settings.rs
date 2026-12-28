@@ -685,6 +685,10 @@ pub struct AppSettings {
     /// 授权中心和托盘一起变；余额、Credits、重置次数不受影响（#8024）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_display: Option<String>,
+    /// 额度消耗节奏显示范围（`"all"` / `"tray"` / `"main"` / `"off"`，缺省为 `"all"`）。
+    /// 分别控制主界面（卡片、明细弹窗、授权中心）与托盘面板是否展示时间进度提示（#10674）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_pace_display: Option<String>,
     /// 官方账号额度只在手动刷新时查询（授权中心开关，#8990）：开着时界面不自动查，托盘
     /// 悬停也不刷新官方账号额度；第三方余额脚本不受影响
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -696,6 +700,16 @@ pub struct AppSettings {
     /// 应用页和侧栏的应用顺序（应用 ID）。缺的应用由前端按默认顺序插回，不认识的忽略
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_order: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub preferred_cli_paths: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub disabled_cli_paths: std::collections::BTreeMap<String, Vec<String>>,
+    /// Auth Center service section IDs explicitly hidden by the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_auth_sections: Option<Vec<String>>,
+    /// Custom display order for Auth Center service sections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_section_order: Option<Vec<String>>,
 
     // ===== 设备级目录覆盖 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -774,7 +788,7 @@ pub struct AppSettings {
     /// 当前 Antigravity CLI 供应商 ID
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_agy: Option<String>,
-    /// 当前 GitHub Copilot CLI 供应商 ID（卡片只用于打开终端，保持结构一致）
+    /// 当前 GitHub Copilot CLI 供应商 ID（官方登录卡用于打开终端，BYOK 模型卡以累加模式管理在 `~/.copilot/providers.json`，保持结构一致）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_copilot: Option<String>,
     /// 当前 ZCode 供应商 ID（本地存储，保持结构一致）
@@ -895,9 +909,14 @@ impl Default for AppSettings {
             qoder_edition: None,
             workbuddy_edition: None,
             quota_display: None,
+            quota_pace_display: None,
             official_quota_manual_only: false,
             visible_apps: None,
             app_order: None,
+            preferred_cli_paths: Default::default(),
+            disabled_cli_paths: Default::default(),
+            hidden_auth_sections: None,
+            auth_section_order: None,
             claude_config_dir: None,
             claude_desktop_config_dir: None,
             codex_config_dir: None,
@@ -951,6 +970,11 @@ impl AppSettings {
         self.quota_display.as_deref() == Some("used")
     }
 
+    /// 托盘面板是否显示额度消耗节奏（`"all"` 或 `"tray"`；默认显示）
+    pub fn tray_shows_quota_pace(&self) -> bool {
+        !matches!(self.quota_pace_display.as_deref(), Some("main" | "off"))
+    }
+
     fn settings_path() -> Option<PathBuf> {
         // settings.json 保留用于旧版本迁移和无数据库场景
         Some(crate::config::get_app_config_dir().join("settings.json"))
@@ -999,6 +1023,13 @@ impl AppSettings {
             .as_ref()
             .map(|s| s.trim())
             .filter(|s| matches!(*s, "left" | "used"))
+            .map(|s| s.to_string());
+
+        self.quota_pace_display = self
+            .quota_pace_display
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| matches!(*s, "all" | "tray" | "main" | "off"))
             .map(|s| s.to_string());
 
         if let Some(sync) = &mut self.webdav_sync {
@@ -1466,15 +1497,9 @@ pub(crate) fn merge_settings_for_save(
     incoming.local_migrations = existing.local_migrations.clone();
     incoming.proxy_client_host = existing.proxy_client_host.clone();
     incoming.lightweight_mode = existing.lightweight_mode;
-    incoming.current_provider_claude = existing.current_provider_claude.clone();
-    incoming.current_provider_claude_desktop = existing.current_provider_claude_desktop.clone();
-    incoming.current_provider_codex = existing.current_provider_codex.clone();
-    incoming.current_provider_gemini = existing.current_provider_gemini.clone();
-    incoming.current_provider_grokbuild = existing.current_provider_grokbuild.clone();
-    incoming.current_provider_opencode = existing.current_provider_opencode.clone();
-    incoming.current_provider_openclaw = existing.current_provider_openclaw.clone();
-    incoming.current_provider_hermes = existing.current_provider_hermes.clone();
-    incoming.current_provider_agy = existing.current_provider_agy.clone();
+    keep_current_providers(&mut incoming, existing);
+    incoming.preferred_cli_paths = existing.preferred_cli_paths.clone();
+    incoming.disabled_cli_paths = existing.disabled_cli_paths.clone();
     incoming
 }
 
@@ -1562,6 +1587,10 @@ where
         || merged.codex_stack_subagent_reasoning_effort
             != existing.codex_stack_subagent_reasoning_effort
         || merged.codex_stack_auto_review_model != existing.codex_stack_auto_review_model;
+    let without_login_changed =
+        merged.codex_proxy_without_official_login != existing.codex_proxy_without_official_login;
+    let preserve_login_changed = merged.preserve_codex_official_auth_on_switch
+        != existing.preserve_codex_official_auth_on_switch;
 
     if unify_codex_changed && !unify_codex_enabled {
         if let Some(migrations) = merged.local_migrations.as_mut() {
@@ -1595,6 +1624,37 @@ where
                 .map_err(|e| format!("{error}; settings rollback failed: {e}"))?;
             return Err(format!(
                 "The aggregation setting did not take effect: {error}"
+            ));
+        }
+    }
+
+    // 「暂停使用官方登录」只影响路由 / 聚合模式下写给 Codex 的内容：立即重写，失败回滚。
+    if without_login_changed {
+        if let Err(error) =
+            futures::executor::block_on(crate::mode::controller::resync_codex_proxy(state))
+        {
+            let mut rollback = merged.clone();
+            rollback.codex_proxy_without_official_login =
+                existing.codex_proxy_without_official_login;
+            rollback_settings(&path, &merged, &rollback)
+                .map_err(|e| format!("{error}; settings rollback failed: {e}"))?;
+            return Err(format!(
+                "Pause official login setting did not take effect: {error}"
+            ));
+        }
+    }
+
+    // 「非接管切换时保留官方登录」只影响直连切到第三方：当前就是直连第三方时立即重写，失败回滚。
+    if preserve_login_changed {
+        if let Err(error) = crate::services::provider::reapply_current_codex_third_party_live(state)
+        {
+            let mut rollback = merged.clone();
+            rollback.preserve_codex_official_auth_on_switch =
+                existing.preserve_codex_official_auth_on_switch;
+            rollback_settings(&path, &merged, &rollback)
+                .map_err(|e| format!("{error}; settings rollback failed: {e}"))?;
+            return Err(format!(
+                "Keep official login for direct switches did not take effect: {error}"
             ));
         }
     }
@@ -1678,8 +1738,24 @@ fn rollback_settings(
         &settings_as_json(previous)?,
         true,
     );
-    let rollback = serde_json::from_value(rollback).map_err(|error| AppError::json(path, error))?;
+    let rollback: AppSettings =
+        serde_json::from_value(rollback).map_err(|error| AppError::json(path, error))?;
     file.commit(rollback)
+}
+
+/// 前端携带的快照可能早于切换操作；在持有写锁时保留后端的最新指针。
+fn keep_current_providers(target: &mut AppSettings, latest: &AppSettings) {
+    target.current_provider_claude = latest.current_provider_claude.clone();
+    target.current_provider_claude_desktop = latest.current_provider_claude_desktop.clone();
+    target.current_provider_codex = latest.current_provider_codex.clone();
+    target.current_provider_gemini = latest.current_provider_gemini.clone();
+    target.current_provider_grokbuild = latest.current_provider_grokbuild.clone();
+    target.current_provider_opencode = latest.current_provider_opencode.clone();
+    target.current_provider_openclaw = latest.current_provider_openclaw.clone();
+    target.current_provider_hermes = latest.current_provider_hermes.clone();
+    target.current_provider_agy = latest.current_provider_agy.clone();
+    target.current_provider_copilot = latest.current_provider_copilot.clone();
+    target.current_provider_zcode = latest.current_provider_zcode.clone();
 }
 
 fn mutate_settings<F>(mutator: F) -> Result<(), AppError>
@@ -1691,6 +1767,88 @@ where
     let mut next = file.settings.clone();
     mutator(&mut next);
     file.commit(next)
+}
+
+pub(crate) fn cli_installation_policy(tool: &str) -> (Option<String>, Vec<String>) {
+    let settings = read_settings();
+    (
+        settings.preferred_cli_paths.get(tool).cloned(),
+        settings
+            .disabled_cli_paths
+            .get(tool)
+            .cloned()
+            .unwrap_or_default(),
+    )
+}
+
+pub(crate) fn matches_cli_installation(
+    saved: &str,
+    launcher: &std::path::Path,
+    real: Option<&std::path::Path>,
+) -> bool {
+    let saved = std::path::Path::new(saved);
+    saved == launcher
+        || real.is_some_and(|real| {
+            saved.is_absolute()
+                && (saved == real || saved.canonicalize().is_ok_and(|path| path == real))
+        })
+}
+
+pub(crate) fn clear_cli_preference_if_unchanged(
+    tool: &str,
+    expected: &str,
+) -> Result<(), AppError> {
+    mutate_settings(|settings| {
+        if settings
+            .preferred_cli_paths
+            .get(tool)
+            .is_some_and(|saved| saved == expected)
+        {
+            settings.preferred_cli_paths.remove(tool);
+        }
+    })
+}
+
+pub(crate) fn set_cli_installation_policy(
+    tool: String,
+    path: Option<String>,
+    enabled: Option<bool>,
+) -> Result<(), AppError> {
+    mutate_settings(|settings| {
+        if let Some(path) = path {
+            let launcher = std::path::Path::new(&path);
+            let real = launcher
+                .is_absolute()
+                .then(|| launcher.canonicalize().ok())
+                .flatten();
+            let matches = |saved: &str| matches_cli_installation(saved, launcher, real.as_deref());
+            if enabled == Some(false) {
+                if settings
+                    .preferred_cli_paths
+                    .get(&tool)
+                    .is_some_and(|saved| matches(saved))
+                {
+                    settings.preferred_cli_paths.remove(&tool);
+                }
+                let disabled = settings.disabled_cli_paths.entry(tool).or_default();
+                if !disabled.iter().any(|saved| matches(saved)) {
+                    disabled.push(path);
+                }
+            } else {
+                if let Some(disabled) = settings.disabled_cli_paths.get_mut(&tool) {
+                    disabled.retain(|entry| !matches(entry));
+                    if disabled.is_empty() {
+                        settings.disabled_cli_paths.remove(&tool);
+                    }
+                }
+                if enabled.is_none() {
+                    settings.preferred_cli_paths.insert(tool, path);
+                }
+            }
+        } else {
+            settings.preferred_cli_paths.remove(&tool);
+        }
+    })
 }
 
 pub fn is_codex_third_party_history_provider_bucket_migrated() -> bool {
@@ -2151,6 +2309,30 @@ pub fn update_s3_sync_status(status: WebDavSyncStatus) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn installation_matches_alias_and_real_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("opencode");
+        let alias = directory.path().join("alias");
+        std::fs::write(&binary, []).unwrap();
+        std::os::unix::fs::symlink(&binary, &alias).unwrap();
+        let real = binary.canonicalize().unwrap();
+
+        assert!(matches_cli_installation(
+            alias.to_str().unwrap(),
+            &binary,
+            Some(&real)
+        ));
+        assert!(matches_cli_installation(
+            binary.to_str().unwrap(),
+            &alias,
+            Some(&real)
+        ));
+        assert!(!matches_cli_installation("bundled", &alias, Some(&real)));
+    }
+
     use crate::app_config::AppType;
     use serial_test::serial;
     use std::sync::{mpsc, Arc, Barrier};
@@ -2824,6 +3006,41 @@ mod tests {
     }
 
     #[test]
+    fn auth_section_preferences_round_trip_as_camel_case() {
+        let settings: AppSettings = serde_json::from_value(serde_json::json!({
+            "hiddenAuthSections": ["github_copilot", "xai_oauth"],
+            "authSectionOrder": ["codex_oauth", "claude_official", "future_section"]
+        }))
+        .expect("parse settings");
+        assert_eq!(
+            settings.hidden_auth_sections.as_deref(),
+            Some(&["github_copilot".to_string(), "xai_oauth".to_string()][..])
+        );
+        assert_eq!(
+            settings.auth_section_order.as_deref(),
+            Some(
+                &[
+                    "codex_oauth".to_string(),
+                    "claude_official".to_string(),
+                    "future_section".to_string()
+                ][..]
+            )
+        );
+        let value = serde_json::to_value(&settings).expect("serialize settings");
+        assert_eq!(
+            value["hiddenAuthSections"],
+            serde_json::json!(["github_copilot", "xai_oauth"])
+        );
+        assert_eq!(
+            value["authSectionOrder"],
+            serde_json::json!(["codex_oauth", "claude_official", "future_section"])
+        );
+        let default = serde_json::to_value(AppSettings::default()).expect("serialize default");
+        assert!(default.get("hiddenAuthSections").is_none());
+        assert!(default.get("authSectionOrder").is_none());
+    }
+
+    #[test]
     fn visible_apps_old_settings_default_claude_desktop_visible() {
         let visible: VisibleApps = serde_json::from_value(serde_json::json!({
             "claude": true,
@@ -3208,5 +3425,28 @@ mod tests {
             result.settings.current_provider_codex.as_deref(),
             Some("new")
         );
+    }
+
+    #[test]
+    fn quota_pace_display_controls_tray_and_normalizes_invalid_values() {
+        let mut settings = AppSettings::default();
+        assert!(settings.tray_shows_quota_pace());
+
+        for (mode, expected_tray) in [
+            ("all", true),
+            ("tray", true),
+            ("main", false),
+            ("off", false),
+        ] {
+            settings.quota_pace_display = Some(format!(" {mode} "));
+            settings.normalize_paths();
+            assert_eq!(settings.quota_pace_display.as_deref(), Some(mode));
+            assert_eq!(settings.tray_shows_quota_pace(), expected_tray);
+        }
+
+        settings.quota_pace_display = Some("invalid".to_string());
+        settings.normalize_paths();
+        assert!(settings.quota_pace_display.is_none());
+        assert!(settings.tray_shows_quota_pace());
     }
 }

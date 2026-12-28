@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   portableLegacy: vi.fn(),
   install: vi.fn(),
   checkUpdates: vi.fn(),
+  checking: false,
+  downloading: false,
   check: vi.fn(),
   reset: vi.fn(),
 }));
@@ -36,7 +38,10 @@ vi.mock("@/contexts/UpdateContext", () => ({
     updateInfo: mocks.info,
     checkUpdate: mocks.check,
     resetDismiss: mocks.reset,
-    isChecking: false,
+    isChecking: mocks.checking,
+    autoUpdateSupported: true,
+    autoUpdateDownloading: mocks.downloading,
+    readyUpdate: null,
   }),
 }));
 vi.mock("react-i18next", async () => {
@@ -64,6 +69,8 @@ const releases = "https://github.com/PowerDi/cc-switch-remote/releases";
 beforeEach(() => {
   mocks.version = "4.0.21-remote.1";
   mocks.info = null;
+  mocks.checking = false;
+  mocks.downloading = false;
   mocks.openExternal.mockReset().mockResolvedValue(true);
   mocks.portableLegacy.mockReset();
   mocks.install.mockReset().mockResolvedValue(false);
@@ -208,6 +215,40 @@ describe("About release identity and portable download routing", () => {
     );
     expect(await screen.findByText("summary 4.0.21")).toBeInTheDocument();
     expect(screen.queryByText("summary 4.0.40")).not.toBeInTheDocument();
+  });
+
+  it("shows download progress and disables installation while downloading", async () => {
+    mocks.info = available();
+    mocks.downloading = true;
+    render(<AboutSection isPortable={false} autoUpdateEnabled />);
+    await loaded();
+    const label = releaseT("autoUpdate.downloadingInline");
+    const button = screen.getByRole("button", { name: label });
+    expect(button).toBeDisabled();
+    expect(screen.getAllByText(label)).toHaveLength(2);
+    fireEvent.click(button);
+    expect(mocks.install).not.toHaveBeenCalled();
+    expect(mocks.check).not.toHaveBeenCalled();
+  });
+
+  it("disables checking while a check is in progress", async () => {
+    mocks.checking = true;
+    render(<AboutSection isPortable={false} />);
+    await loaded();
+    expect(
+      screen.getByRole("button", { name: releaseT("settings.checking") }),
+    ).toBeDisabled();
+  });
+
+  it("checks for an update when none is pending", async () => {
+    render(<AboutSection isPortable={false} />);
+    await loaded();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: releaseT("settings.checkForUpdates"),
+      }),
+    );
+    await waitFor(() => expect(mocks.check).toHaveBeenCalledOnce());
   });
 
   it("normal installer update still uses the existing install command rather than portable/download links", async () => {

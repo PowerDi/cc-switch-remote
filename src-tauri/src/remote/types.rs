@@ -119,6 +119,8 @@ pub enum RemoteCapability {
     Mcp,
     Prompts,
     Skills,
+    SkillsMissing,
+    SkillsSelectedUpdate,
     Sessions,
     HermesMemory,
     ImportExport,

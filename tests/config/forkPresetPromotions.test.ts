@@ -26,8 +26,11 @@ const collections = [
 const neutralSignupUrls = {
   "FluxA Token Plan": "https://agentmarket.fluxapay.xyz/marketplace/tokenplans",
   "88API": "https://88api.net/sign-up",
-  "9527CODE": "https://9527.codes/register",
+  "9527CODE": "https://9527code.fun/register",
   SoleAPI: "https://soleapi.com",
+  "LAYSO AI": "https://layso.ai",
+  ModelGo: "https://modelgo.ai",
+  DeepRouter: "https://deeprouter.top",
 };
 
 describe("fork preset promotion boundary", () => {

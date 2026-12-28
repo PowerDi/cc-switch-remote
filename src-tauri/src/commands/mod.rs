@@ -10,6 +10,7 @@ mod copilot;
 mod copilot_vscode;
 mod custom_icon;
 mod deeplink;
+mod desktop_app;
 mod dsh;
 mod env;
 mod failover;
@@ -20,6 +21,7 @@ mod kimi_oauth;
 mod mcp;
 mod misc;
 mod model_fetch;
+pub(crate) mod official_cards_sync;
 mod omo;
 mod omp;
 mod openclaw;
@@ -66,6 +68,7 @@ pub use copilot::*;
 pub use copilot_vscode::*;
 pub use custom_icon::*;
 pub use deeplink::*;
+pub use desktop_app::*;
 pub use dsh::*;
 pub use env::*;
 pub use failover::*;
@@ -123,4 +126,16 @@ where
         .map_err(Into::into)
 }
 
-pub(crate) use misc::tool_process::detected_tool_command;
+#[cfg(not(target_os = "windows"))]
+pub(crate) use misc::tool_discovery::{cached_login_shell_path, merge_path_segments};
+pub(crate) use misc::tool_process::{
+    detected_tool_command, is_safe_tool_command_arg, locate_detected_tool,
+    run_detected_tool_command_with_timeout, terminate_child_tree, AGY_CONFIG_DIR_ENV,
+};
+pub(crate) use misc::tool_version::local_tool_version;
+
+// Shared CLI policy for native runtime callers outside the commands module.
+pub(crate) use misc::tool_discovery::{agy_installation_is_runnable, CliLookupError};
+pub(crate) use misc::tool_process::{locate_cli_for_cc_switch_typed, CommandDeadline};
+#[cfg(target_os = "windows")]
+pub(crate) use misc::windows_shell_compatible_path;

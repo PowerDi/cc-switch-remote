@@ -15,6 +15,9 @@ mod copilot_config;
 #[path = "../copilot_vscode.rs"]
 #[cfg(not(feature = "desktop"))]
 mod copilot_vscode;
+#[path = "../desktop_app.rs"]
+#[cfg(not(feature = "desktop"))]
+mod desktop_app;
 #[path = "../dsh_config.rs"]
 #[cfg(not(feature = "desktop"))]
 mod dsh_config;
@@ -163,6 +166,9 @@ mod tool_environment;
 #[path = "../usage_script.rs"]
 #[cfg(not(feature = "desktop"))]
 mod usage_script;
+#[path = "../windows_launch_guard.rs"]
+#[cfg(all(not(feature = "desktop"), target_os = "windows"))]
+mod windows_launch_guard;
 
 #[cfg(not(feature = "desktop"))]
 pub(crate) struct RedactedUrl<'a> {
@@ -424,8 +430,8 @@ pub use provider::{Provider, ProviderMeta};
 #[cfg(not(feature = "desktop"))]
 pub use services::{
     skill::{migrate_skills_to_ssot, ImportSkillSelection},
-    ConfigService, EndpointLatency, McpService, PromptService, ProviderService, ProxyService,
-    SkillService, SpeedtestService,
+    EndpointLatency, McpService, PromptService, ProviderService, ProxyService, SkillService,
+    SpeedtestService,
 };
 #[cfg(not(feature = "desktop"))]
 pub use settings::{update_settings, AppSettings};

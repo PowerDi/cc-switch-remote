@@ -33,6 +33,17 @@ export function useAllMcpServers(target: ManagementTarget = LOCAL_TARGET) {
   });
 }
 
+/** Only mounted on the MCP page; no background polling or automatic import. */
+export function useMcpDiscovery(enabled = true) {
+  return useQuery({
+    queryKey: ["mcp", "discovery"],
+    queryFn: () => mcpApi.scanUnmanaged(),
+    enabled,
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
 /**
  * 添加或更新 MCP 服务器
  */
@@ -48,7 +59,10 @@ export function useUpsertMcpServer(target: ManagementTarget = LOCAL_TARGET) {
     // The database is updated before live configs are synchronized, so an
     // error can still leave a persisted change that the list must reflect.
     onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: mcpAllKey(target) }),
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: mcpAllKey(target) }),
+        queryClient.invalidateQueries({ queryKey: ["mcp", "discovery"] }),
+      ]),
   });
 }
 
@@ -123,7 +137,10 @@ export function useDeleteMcpServer(target: ManagementTarget = LOCAL_TARGET) {
     // Deletion reaches the database before live-config cleanup, so refresh
     // after both success and failure to avoid operating on a removed entry.
     onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: mcpAllKey(target) }),
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: mcpAllKey(target) }),
+        queryClient.invalidateQueries({ queryKey: ["mcp", "discovery"] }),
+      ]),
   });
 }
 
@@ -148,10 +165,13 @@ export function useResyncMcpToApps() {
 export function useImportMcpFromApps(target: ManagementTarget = LOCAL_TARGET) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => mcpApi.importFromApps(target),
+    mutationFn: (ids?: string[]) => mcpApi.importFromApps(ids, target),
     // 后端是 best-effort 导入：部分应用失败会返回错误，但其余应用的
     // 服务器已经入库，失败时也要刷新列表。
     onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: mcpAllKey(target) }),
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: mcpAllKey(target) }),
+        queryClient.invalidateQueries({ queryKey: ["mcp", "discovery"] }),
+      ]),
   });
 }

@@ -5,21 +5,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
 import type { AppId } from "@/lib/api";
 import type { ManagementTarget } from "@/lib/api/remote";
+import { appHas } from "@/config/appSpecs";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import { providersApi } from "@/lib/api/providers";
 import { proxyApi } from "@/lib/api/proxy";
 import { proxyKeys } from "@/lib/query/proxy";
 import { invalidateClaudeOfficialLoginCaches } from "@/lib/query/subscription";
 import type { AppMode } from "@/types/proxy";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
-
-/** 这几个客户端只在启动时读配置：改写了客户端文件要提示重启（Claude Code 会自己重读）。 */
-const RESTART_TO_APPLY = new Set<AppId>([
-  "codex",
-  "gemini",
-  "grokbuild",
-  "claude-desktop",
-  "agy",
-]);
 
 /** 进入 / 离开路由和聚合模式。两个方向都先在确认框里确认，出错由确认框就地显示。 */
 export function useModeActions(
@@ -30,7 +23,7 @@ export function useModeActions(
   const queryClient = useQueryClient();
   const [pending, setPending] = useState(false);
   const appName = APP_DISPLAY_NAME[app];
-  const restartHint = RESTART_TO_APPLY.has(app)
+  const restartHint = appHas(app, "restartToApply")
     ? t("mode.toast.restartHint", { app: appName })
     : "";
 
@@ -65,7 +58,7 @@ export function useModeActions(
           target,
         );
         await refresh();
-        toast.success(
+        const message =
           mode === "route"
             ? // Desktop 的模型列表也换成了路由那家的，要重启才看得到；Antigravity 的网关
               // 设置 CLI 和桌面版都只在启动时读
@@ -73,7 +66,7 @@ export function useModeActions(
                 app: appName,
                 provider: routeName ?? "",
               }) +
-                (app === "claude-desktop" || app === "agy" ? restartHint : "")
+              (app === "claude-desktop" || app === "agy" ? restartHint : "")
             : t(
                 app === "codex"
                   ? "mode.toast.enteredStack"
@@ -82,14 +75,28 @@ export function useModeActions(
                     ? "mode.toast.enteredStackDesktop"
                     : "mode.toast.enteredStackLive",
                 { app: appName },
-              ),
-          { closeButton: true },
-        );
+              );
+        const needsDesktopRestart =
+          appHas(app, "desktopApp") && appHas(app, "restartToApply");
+        if (needsDesktopRestart) {
+          showDesktopRestartableToast({
+            app,
+            message,
+            t,
+            options: { closeButton: true },
+            queryClient,
+            requireRunning: false,
+            appendRestartHint:
+              mode === "route" && app !== "claude-desktop" && app !== "agy",
+          });
+        } else {
+          toast.success(message, { closeButton: true });
+        }
       } finally {
         setPending(false);
       }
     },
-    [app, appName, refresh, restartHint, t, target],
+    [app, appName, queryClient, refresh, restartHint, t, target],
   );
 
   /**
@@ -116,15 +123,24 @@ export function useModeActions(
         if (app === "claude") {
           await invalidateClaudeOfficialLoginCaches(queryClient);
         }
-        toast.success(
-          [
-            t("mode.toast.exited", { app: appName, provider: providerName }),
-            restartHint,
-          ]
-            .filter(Boolean)
-            .join(""),
-          { closeButton: true },
-        );
+        const exitMessage = [
+          t("mode.toast.exited", { app: appName, provider: providerName }),
+          restartHint,
+        ]
+          .filter(Boolean)
+          .join("");
+        if (appHas(app, "desktopApp") && appHas(app, "restartToApply")) {
+          showDesktopRestartableToast({
+            app,
+            message: exitMessage,
+            t,
+            options: { closeButton: true },
+            queryClient,
+            requireRunning: false,
+          });
+        } else {
+          toast.success(exitMessage, { closeButton: true });
+        }
       } catch (error) {
         await refresh();
         if (app === "claude") {

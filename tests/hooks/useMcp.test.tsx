@@ -200,7 +200,7 @@ describe("useMcp remote target", () => {
         enabled: true,
       });
       await remove.result.current.mutateAsync("echo");
-      await importFromApps.result.current.mutateAsync();
+      await importFromApps.result.current.mutateAsync(undefined);
     });
 
     expect(toggleAppMock).toHaveBeenCalledWith(
@@ -210,6 +210,6 @@ describe("useMcp remote target", () => {
       remoteTarget,
     );
     expect(deleteUnifiedServerMock).toHaveBeenCalledWith("echo", remoteTarget);
-    expect(importFromAppsMock).toHaveBeenCalledWith(remoteTarget);
+    expect(importFromAppsMock).toHaveBeenCalledWith(undefined, remoteTarget);
   });
 });

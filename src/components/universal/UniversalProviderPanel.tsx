@@ -1,7 +1,8 @@
 import { useState, useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { Layers } from "lucide-react";
+import { Layers, Plus } from "lucide-react";
 import { toast } from "@/lib/toast";
+import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { UniversalProviderCard } from "./UniversalProviderCard";
 import { UniversalProviderFormModal } from "./UniversalProviderFormModal";
@@ -59,7 +60,7 @@ export function UniversalProviderPanel({
     loadProviders();
   }, [loadProviders]);
 
-  // 添加/编辑供应商
+  // 添加/编辑供应商（弹窗提交后自己会关，编辑状态由 onClose 清）
   const handleSave = useCallback(
     async (provider: UniversalProvider) => {
       try {
@@ -80,7 +81,6 @@ export function UniversalProviderPanel({
               }),
         );
         loadProviders();
-        setEditingProvider(null);
       } catch (error) {
         console.error("Failed to save universal provider:", error);
         toast.error(
@@ -93,7 +93,7 @@ export function UniversalProviderPanel({
     [editingProvider, loadProviders, t, target],
   );
 
-  // 保存并同步供应商
+  // 保存并同步供应商（编辑弹窗提交后自己会关，编辑状态由 onClose 清）
   const handleSaveAndSync = useCallback(
     async (provider: UniversalProvider) => {
       try {
@@ -104,16 +104,15 @@ export function UniversalProviderPanel({
             defaultValue: "已保存并同步到所有应用",
           }),
         );
-        loadProviders();
-        setEditingProvider(null);
       } catch (error) {
-        console.error("Failed to save and sync universal provider:", error);
-        toast.error(
-          t("universalProvider.saveAndSyncError", {
-            defaultValue: "保存并同步失败",
+        console.error("Saved universal provider but sync failed:", error);
+        toast.warning(
+          t("universalProvider.savedButSyncFailed", {
+            defaultValue: "统一供应商已保存，但同步失败",
           }),
         );
       }
+      loadProviders();
     },
     [loadProviders, t, target],
   );
@@ -191,15 +190,15 @@ export function UniversalProviderPanel({
             defaultValue: "统一供应商已复制并同步",
           }),
         );
-        loadProviders();
       } catch (error) {
-        console.error("Failed to duplicate universal provider:", error);
-        toast.error(
-          t("universalProvider.duplicateError", {
-            defaultValue: "复制统一供应商失败",
+        console.error("Duplicated universal provider but sync failed:", error);
+        toast.warning(
+          t("universalProvider.duplicatedButSyncFailed", {
+            defaultValue: "统一供应商已复制，但同步失败",
           }),
         );
       }
+      loadProviders();
     },
     [loadProviders, t, target],
   );
@@ -277,6 +276,16 @@ export function UniversalProviderPanel({
               onDuplicate={handleDuplicate}
             />
           ))}
+        </div>
+      )}
+
+      {/* 添加入口：表单里可以选 NewAPI 或自定义网关 */}
+      {!loading && (
+        <div className="flex justify-center">
+          <Button onClick={() => setIsFormOpen(true)}>
+            <Plus className="h-4 w-4" />
+            {t("universalProvider.add", { defaultValue: "添加统一供应商" })}
+          </Button>
         </div>
       )}
 

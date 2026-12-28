@@ -118,7 +118,7 @@ describe("Skills discovery target isolation", () => {
         add: useAddSkillRepo(remote),
         tokens: useSkillRepoTokens(false),
         metadata: useRefreshLocalSkillMetadata(false),
-        search: useSearchSkillsSh("claude", 20, 0, remote),
+        search: useSearchSkillsSh("claude", 20, remote),
       }),
       { wrapper: wrapper() },
     );

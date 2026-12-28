@@ -18,7 +18,7 @@ use crate::remote::{
 };
 use crate::services::skill::{
     DiscoverableSkill, ImportSkillSelection, MigrationResult, SkillBackupEntry, SkillRepo,
-    SkillStorageLocation, SkillUninstallResult, SkillUpdateInfo,
+    SkillStorageLocation, SkillUninstallResult, SkillUpdateCheckResult,
 };
 use crate::services::usage_stats::{
     DailyStats, LogFilters, ModelStats, PaginatedLogs, ProviderStats, RequestLogDetail,
@@ -1710,6 +1710,8 @@ fn parse_remote_capability(value: &str) -> Option<RemoteCapability> {
         "mcp" => Some(RemoteCapability::Mcp),
         "prompts" => Some(RemoteCapability::Prompts),
         "skills" => Some(RemoteCapability::Skills),
+        "skills-missing" => Some(RemoteCapability::SkillsMissing),
+        "skills-selected-update" => Some(RemoteCapability::SkillsSelectedUpdate),
         "sessions" => Some(RemoteCapability::Sessions),
         "hermes-memory" => Some(RemoteCapability::HermesMemory),
         "import-export" => Some(RemoteCapability::ImportExport),
@@ -4430,10 +4432,69 @@ pub async fn remote_discover_available_skills(
 }
 
 #[tauri::command]
-pub async fn remote_check_skill_updates(
+pub async fn remote_get_missing_skills(
     profile: RemoteHostProfile,
     secret: Option<RemoteConnectionSecret>,
-) -> Result<Vec<SkillUpdateInfo>, String> {
+) -> Result<Vec<String>, String> {
+    ensure_remote_helper_capability(
+        profile.clone(),
+        secret.clone(),
+        crate::remote_capabilities::SKILLS_MISSING_CAPABILITY,
+    )
+    .await?;
+    run_remote_helper_json(
+        profile,
+        vec!["skills".to_string(), "missing".to_string()],
+        secret,
+        "Remote missing skills",
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn remote_remove_missing_skills(
+    profile: RemoteHostProfile,
+    ids: Vec<String>,
+    secret: Option<RemoteConnectionSecret>,
+) -> Result<Vec<String>, String> {
+    ensure_remote_helper_capability(
+        profile.clone(),
+        secret.clone(),
+        crate::remote_capabilities::SKILLS_MISSING_CAPABILITY,
+    )
+    .await?;
+    let ids_json = serde_json::to_string(&ids).map_err(|e| e.to_string())?;
+    run_remote_helper_json(
+        profile,
+        vec!["skills".to_string(), "remove-missing".to_string(), ids_json],
+        secret,
+        "Remote remove missing skills",
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn remote_check_skill_updates(
+    profile: RemoteHostProfile,
+    ids: Option<Vec<String>>,
+    secret: Option<RemoteConnectionSecret>,
+) -> Result<SkillUpdateCheckResult, String> {
+    if let Some(ids) = ids {
+        ensure_remote_helper_capability(
+            profile.clone(),
+            secret.clone(),
+            crate::remote_capabilities::SKILLS_SELECTED_UPDATE_CAPABILITY,
+        )
+        .await?;
+        let ids_json = serde_json::to_string(&ids).map_err(|e| e.to_string())?;
+        return run_remote_helper_json(
+            profile,
+            vec!["skills".to_string(), "check-updates".to_string(), ids_json],
+            secret,
+            "Remote selected skill updates check",
+        )
+        .await;
+    }
     run_remote_helper_json(
         profile,
         vec!["skills".to_string(), "check-updates".to_string()],

@@ -1,20 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
+  getModelPricing,
   getModelsDevSyncConfig,
-  updateModelPricingBatch,
   recordModelsDevSyncResult,
+  updateModelPricingBatch,
 } = vi.hoisted(() => ({
+  getModelPricing: vi.fn(),
   getModelsDevSyncConfig: vi.fn(),
-  updateModelPricingBatch: vi.fn(),
   recordModelsDevSyncResult: vi.fn(),
+  updateModelPricingBatch: vi.fn(),
 }));
 
 vi.mock("@/lib/api/usage", () => ({
   usageApi: {
+    getModelPricing,
     getModelsDevSyncConfig,
-    updateModelPricingBatch,
     recordModelsDevSyncResult,
+    updateModelPricingBatch,
   },
 }));
 
@@ -79,8 +82,9 @@ function deferred<T>() {
 describe("syncModelsDevPricing", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getModelPricing.mockResolvedValue([]);
+    recordModelsDevSyncResult.mockResolvedValue(2);
     updateModelPricingBatch.mockResolvedValue(2);
-    recordModelsDevSyncResult.mockResolvedValue(undefined);
     invokeMock.mockImplementation(async (command: string) => {
       if (command !== "fetch_models_dev") {
         throw new Error(`Unexpected command: ${command}`);
@@ -118,7 +122,7 @@ describe("syncModelsDevPricing", () => {
 
     expect(result.skipped).toBe(true);
     expect(invokeMock).not.toHaveBeenCalled();
-    expect(updateModelPricingBatch).not.toHaveBeenCalled();
+    expect(recordModelsDevSyncResult).not.toHaveBeenCalled();
   });
 
   it("skips startup network access when pricing synced within the interval", async () => {
@@ -141,7 +145,7 @@ describe("syncModelsDevPricing", () => {
       syncedAt: lastSyncAt,
     });
     expect(invokeMock).not.toHaveBeenCalled();
-    expect(updateModelPricingBatch).not.toHaveBeenCalled();
+    expect(recordModelsDevSyncResult).not.toHaveBeenCalled();
   });
 
   it("imports common and explicitly selected models in one batch", async () => {
@@ -172,6 +176,37 @@ describe("syncModelsDevPricing", () => {
       localTarget,
     );
     expect(invokeMock).toHaveBeenCalledWith("fetch_models_dev");
+    expect(getModelPricing).not.toHaveBeenCalled();
+  });
+
+  it("skips a stale successful write rejected by the compatibility recorder", async () => {
+    getModelsDevSyncConfig.mockResolvedValue(state);
+    recordModelsDevSyncResult.mockResolvedValueOnce(null);
+    const result = await syncModelsDevPricing();
+    expect(recordModelsDevSyncResult).toHaveBeenCalledWith(
+      expect.any(Number),
+      null,
+      localTarget,
+    );
+    expect(result).toEqual({
+      skipped: false,
+      selected: 2,
+      imported: 2,
+      changed: 2,
+      syncedAt: expect.any(Number),
+    });
+  });
+
+  it("rethrows a failed download after recording the compatibility error", async () => {
+    getModelsDevSyncConfig.mockResolvedValue(state);
+    invokeMock.mockRejectedValueOnce(new Error("offline"));
+    recordModelsDevSyncResult.mockResolvedValueOnce(null);
+    await expect(syncModelsDevPricing()).rejects.toThrow("offline");
+    expect(recordModelsDevSyncResult).toHaveBeenCalledWith(
+      null,
+      "offline",
+      localTarget,
+    );
   });
 
   it("stops a startup sync when automatic sync is disabled during download", async () => {
@@ -189,7 +224,6 @@ describe("syncModelsDevPricing", () => {
       changed: 0,
       syncedAt: 123,
     });
-    expect(updateModelPricingBatch).not.toHaveBeenCalled();
     expect(recordModelsDevSyncResult).not.toHaveBeenCalled();
   });
 

@@ -45,6 +45,31 @@ describe("Skill repository commands", () => {
     ]);
   });
 
+  it("routes missing records and selected update checks without mixing hosts", async () => {
+    const { profile, secret } = remote;
+    const ids = ["first", "second"];
+    vi.mocked(invoke).mockClear();
+    await skillsApi.getMissing(remote);
+    await skillsApi.removeMissing(ids, remote);
+    await skillsApi.checkUpdates(ids, remote);
+    await skillsApi.checkUpdates(undefined, remote);
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["remote_get_missing_skills", { profile, secret }],
+      ["remote_remove_missing_skills", { profile, ids, secret }],
+      ["remote_check_skill_updates", { profile, ids, secret }],
+      ["remote_check_skill_updates", { profile, ids: undefined, secret }],
+    ]);
+    vi.mocked(invoke).mockClear();
+    await skillsApi.getMissing();
+    await skillsApi.removeMissing(ids);
+    await skillsApi.checkUpdates(ids);
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ["get_missing_skills"],
+      ["remove_missing_skills", { ids }],
+      ["check_skill_updates", { ids }],
+    ]);
+  });
+
   it("forwards local refresh mode and uses the local single-repository command", async () => {
     vi.mocked(invoke).mockClear();
     await skillsApi.discoverAvailable();

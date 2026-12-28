@@ -1,4 +1,6 @@
 pub const PROVIDER_MODEL_FETCH_DRAFT_CAPABILITY: &str = "provider-model-fetch-draft";
+pub const SKILLS_MISSING_CAPABILITY: &str = "skills-missing";
+pub const SKILLS_SELECTED_UPDATE_CAPABILITY: &str = "skills-selected-update";
 
 pub const REMOTE_HELPER_CAPABILITIES: &[&str] = &[
     "providers",
@@ -34,6 +36,8 @@ pub const REMOTE_HELPER_CAPABILITIES: &[&str] = &[
     "mcp",
     "prompts",
     "skills",
+    SKILLS_MISSING_CAPABILITY,
+    SKILLS_SELECTED_UPDATE_CAPABILITY,
     "sessions",
     "hermes-memory",
     "import-export",

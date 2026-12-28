@@ -1,3 +1,7 @@
+#[cfg(all(test, feature = "desktop"))]
+#[path = "tool_environment/tests.rs"]
+mod tests;
+
 use indexmap::IndexSet;
 use regex::Regex;
 use std::collections::HashMap;
@@ -40,12 +44,16 @@ pub struct ToolVersion {
     /// 已定位到可执行文件、但 `--version` 报错退出（装了却跑不起来，如 Node 版本不达标）。
     /// 供前端区分"未安装"与"已安装·无法运行"，无需匹配 error 文案反推语义。
     installed_but_broken: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    desktop_installation: Option<crate::codex_config::CodexDesktopInstallation>,
+    desktop_managed: bool,
     /// 工具运行环境: "windows", "wsl", "macos", "linux", "unknown"
     env_type: String,
     /// 当 env_type 为 "wsl" 时，返回该工具绑定的 WSL distro（用于按 distro 探测 shells）
     wsl_distro: Option<String>,
     /// 有新版本、但新版本要求的 Node 比这处安装用的新：前端不给升级按钮，提示先升级 Node。
     update_blocked_by_node: Option<tool_node_requirement::NodeRequirementGap>,
+    manual_update_only: bool,
 }
 
 /// 「应用」页管理的一个 CLI 工具。新增工具只在 `TOOLS` 里加一项。
@@ -146,6 +154,9 @@ impl ToolSpec {
 /// 不认识的工具名：没有 npm 包、没有自升级命令。
 static UNKNOWN_TOOL: ToolSpec = ToolSpec::not_on_npm("", "Unknown");
 
+const OPENCODE_V2_NPM_PACKAGE: &str = "@opencode/cli";
+const KIMI_V2_NPM_PACKAGE: &str = "@moonshot-ai/kimi";
+
 /// 顺序即「应用」页与批量安装 / 升级的顺序。
 static TOOLS: [ToolSpec; 17] = [
     ToolSpec::npm("claude", "Claude Code", "@anthropic-ai/claude-code")
@@ -171,17 +182,23 @@ static TOOLS: [ToolSpec; 17] = [
         " --ignore-scripts=false --include=optional \"--allow-scripts=@minimax-ai/code,better-sqlite3\"",
     ),
     ToolSpec::npm("kimi", "Kimi Code", "@moonshot-ai/kimi-code").official_update("upgrade --yes"),
-    ToolSpec::npm("dsh", "DeepSeek Harness", "@deepseek-ai/dsh").npm_install_args(" --engine-strict"),
+    // dsh 0.3.x 的运行时依赖（subprocess-local / koffi / node-pty / protobufjs）在
+    // install/postinstall 里准备原生模块；npm 新版默认拦截安装脚本，不放行会导致升级后
+    // dsh 无法正常运行。npm 10/11 上该参数无副作用。
+    ToolSpec::npm("dsh", "DeepSeek Harness", "@deepseek-ai/dsh").npm_install_args(
+        " --engine-strict --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs",
+    ),
     ToolSpec::not_on_npm("agy", "Antigravity CLI").official_update("update"),
     ToolSpec::npm("omp", "Oh My Pi", "@oh-my-pi/pi-coding-agent")
         .not_npm_installable()
         .official_update("update"),
-    ToolSpec::npm("copilot", "GitHub Copilot CLI", "@github/copilot"),
+    ToolSpec::npm("copilot", "GitHub Copilot CLI", "@github/copilot")
+        .npm_prerelease(&["prerelease"]),
     // `codebuddy update` 无交互确认：按自身安装方式升级（npm 会用 `--prefix` 钉在正在运行的
     // 那份上，pnpm/bun 各用自己的命令，原生版走官方 installer），装完核对版本；失败或认不出
     // 安装方式（会提示手动 `npm install -g`）时 exit 1，由 `|| <npm fallback>` 兜底。
     // 依赖没有 install 脚本，npm 12 不需要 `--allow-scripts`。
-    ToolSpec::npm("codebuddy", "CodeBuddy", "@tencent-ai/codebuddy-code")
+    ToolSpec::npm("codebuddy", "CodeBuddy CLI", "@tencent-ai/codebuddy-code")
         .official_update("update"),
     // Qoder CLI 国际版 / 国内版是两个不同的 CLI（`qodercli` / `qoderclicn`），同一个应用按
     // `qoderEdition` 只管其中一个。新装走官方原生 installer；旧的 npm 安装照常锚定升级。
@@ -344,7 +361,9 @@ impl Default for ToolLifecycleCoordinator {
         Self {
             tools: TOOLS
                 .iter()
-                .map(|tool| (tool.id, Arc::new(tokio::sync::Mutex::new(()))))
+                .map(|tool| tool.id)
+                .chain(["claude-desktop"])
+                .map(|id| (id, Arc::new(tokio::sync::Mutex::new(()))))
                 .collect(),
             execution: Arc::new(tokio::sync::Mutex::new(())),
         }
@@ -448,19 +467,1020 @@ pub async fn prepare_tool_uninstall(
     .map_err(|e| format!("uninstall plan task join error: {e}"))?
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ToolUpdatePlan {
+    tool: String,
+    path: String,
+    real_path: String,
+    version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target_version: Option<String>,
+    source: String,
+    command: String,
+}
+
+#[derive(serde::Serialize)]
+pub struct ToolInstallationUpdate {
+    installation: ToolInstallation,
+    real_path: PathBuf,
+    package_version: Option<String>,
+    latest_version: Option<String>,
+    update_blocked_by_node: Option<tool_node_requirement::NodeRequirementGap>,
+    plan: Option<ToolUpdatePlan>,
+}
+
+pub async fn get_tool_installation_updates(
+    tool: String,
+    path: Option<PathBuf>,
+    include_latest: Option<bool>,
+) -> Result<Vec<ToolInstallationUpdate>, String> {
+    if known_tool(&tool).is_none() {
+        return Err("Unsupported tool".into());
+    }
+    #[cfg(target_os = "windows")]
+    if wsl_distro_for_tool(&tool).is_some() {
+        return Ok(Vec::new());
+    }
+    let selected = tool.clone();
+    let installs = tokio::task::spawn_blocking(move || {
+        let installs = enumerate_tool_installations_at(&selected, path.as_deref())?
+            .into_iter()
+            .map(|install| {
+                let launcher = Path::new(&install.path);
+                let package_version = (!install.runnable)
+                    .then(|| global_node_package_version(&selected, launcher, &install.real))
+                    .flatten();
+                let plan = plan_selected_tool_update(&selected, &install);
+                let can_check_latest = install.runnable
+                    && (plan.is_some()
+                        || tool_version::installation_supports_update_check(
+                            &selected,
+                            launcher,
+                            &install.real,
+                            install.version.as_deref(),
+                        ));
+                (install, package_version, plan, can_check_latest)
+            })
+            .collect::<Vec<_>>();
+        Ok::<_, String>(installs)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    let client = crate::proxy::http_client::get();
+    Ok(futures::future::join_all(installs.into_iter().map(
+        |(install, package_version, plan, can_check_latest)| {
+            let client = &client;
+            let tool = &tool;
+            async move {
+                let latest_version = if include_latest.unwrap_or(true) && can_check_latest {
+                    latest_version_for_installation(
+                        client,
+                        tool,
+                        Path::new(&install.path),
+                        &install.real,
+                        install.version.as_deref(),
+                    )
+                    .await
+                } else {
+                    None
+                };
+                // The npm-family plan installs @latest. A newer prerelease shown by
+                // discovery does not authorize that plan to install stable.
+                // A copy already on a prerelease may move to the exact newer
+                // prerelease: the unpinned plan was refused, so pin it here.
+                let pinned_prerelease =
+                    pinned_prerelease_update(install.version.as_deref(), latest_version.as_deref());
+                let plan = match plan {
+                    Some(plan)
+                        if !is_node_package_manager_source(&plan.source)
+                            || latest_version.is_none() =>
+                    {
+                        Some(plan)
+                    }
+                    Some(_) => plan_selected_tool_update_for_version(
+                        tool,
+                        &install,
+                        latest_version.as_deref(),
+                    ),
+                    None if pinned_prerelease => plan_selected_tool_update_for_version(
+                        tool,
+                        &install,
+                        latest_version.as_deref(),
+                    )
+                    .filter(|plan| is_node_package_manager_source(&plan.source)),
+                    None => None,
+                }
+                .filter(|plan| {
+                    !is_node_package_manager_source(&plan.source)
+                        || pinned_prerelease
+                        || !latest_version
+                            .as_deref()
+                            .is_some_and(tool_version::version_is_prerelease)
+                });
+                let update_blocked_by_node = match (
+                    plan.as_ref(),
+                    install.version.as_deref(),
+                    latest_version.as_deref(),
+                ) {
+                    (Some(plan), Some(current), Some(target))
+                        if matches!(plan.source.as_str(), "npm" | "pnpm")
+                            && tool_version::compare_semver(current, target)
+                                == Some(std::cmp::Ordering::Less) =>
+                    {
+                        tool_node_requirement::selected_node_update_node_gap(
+                            client,
+                            tool,
+                            PathBuf::from(&install.path),
+                            install.real.clone(),
+                            target,
+                        )
+                        .await
+                    }
+                    _ => None,
+                };
+                ToolInstallationUpdate {
+                    real_path: install.real.clone(),
+                    installation: install,
+                    package_version,
+                    latest_version,
+                    update_blocked_by_node,
+                    plan,
+                }
+            }
+        },
+    ))
+    .await)
+}
+
+/// Rebuild a confirmed plan under the lifecycle lock. Never execute preview text
+/// received through IPC or fall back to a different installation.
+fn matching_tool_update_plan(
+    tool: &str,
+    installs: &[ToolInstallation],
+    confirmed: &ToolUpdatePlan,
+) -> Option<ToolUpdatePlan> {
+    installs
+        .iter()
+        .find(|install| install.path == confirmed.path)
+        .and_then(|install| {
+            plan_selected_tool_update_for_version(
+                tool,
+                install,
+                confirmed.target_version.as_deref(),
+            )
+        })
+        .filter(|plan| plan == confirmed)
+}
+
+fn checked_tool_update_command(tool: &str, confirmed: &ToolUpdatePlan) -> Result<String, String> {
+    let installs = enumerate_tool_installations(tool)?;
+    let plan = matching_tool_update_plan(tool, &installs, confirmed).ok_or(
+        "Installation changed since the update preview. Check installations and confirm again.",
+    )?;
+    tool_node_requirement::check_codex_platform_package(&plan)?;
+    // 已确认计划的执行路径也要过全局 scoop 权限闸门（#10452 复核意见）：缺管理员权限时
+    // scoop 只打印 `You need admin rights...` 再 `exit 1`，而正式版 `scoop.cmd` 不传退出码
+    // （返回 0），靠退出码判不了——所以拼 batch 行、执行之前先拦。文案与另一条执行路径共用
+    // `scoop_global_update_denied`。
+    #[cfg(target_os = "windows")]
+    if let Some(error) = scoop_global_update_denied_for_path(&plan.path, process_elevated) {
+        return Err(error);
+    }
+    #[cfg(target_os = "windows")]
+    return Ok(format!(
+        "@chcp 65001>nul\r\n@echo off\r\n{}\r\nexit /b %errorlevel%",
+        windows_wrap_batch_command(&plan.command)
+    ));
+    #[cfg(not(target_os = "windows"))]
+    Ok(format!("set -e\n{}", plan.command))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InstallMethod {
+    Curl,
+    Homebrew,
+    Powershell,
+    Cmd,
+    Npm,
+    NpmLegacy,
+    NpmModern,
+    Pnpm,
+    PnpmBuild,
+    Yarn,
+    Bun,
+}
+
+#[derive(serde::Deserialize)]
+struct AppInstaller {
+    platforms: Vec<String>,
+    command: String,
+}
+
+type InstallCatalogue = HashMap<String, HashMap<String, AppInstaller>>;
+
+static INSTALLERS: LazyLock<Result<InstallCatalogue, serde_json::Error>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../src/config/appInstallers.json")));
+
+pub(super) fn current_install_platform() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "linux"
+    }
+}
+
+pub(super) fn app_has_direct_installer(tool: &str, method: &str, platform: &str) -> bool {
+    INSTALLERS
+        .as_ref()
+        .ok()
+        .and_then(|catalogue| catalogue.get(tool))
+        .and_then(|channels| channels.get(method))
+        .is_some_and(|installer| installer.platforms.iter().any(|target| target == platform))
+}
+
+/// Whether `tool` documents `channel` on `platform` in CC Switch's install catalog
+/// (`appInstallers.json` + `installCommands.ts`). This only decides which directories to
+/// search and whether a channel CC Switch cannot update itself gets the Update Guide.
+/// Never use it to decide whether an installation can be updated: the catalog lists what
+/// we recommend, so gating on it silently hides updates for every channel it omits.
+/// `resolve_update_command` answers that.
+pub(super) fn tool_documents_install_channel(tool: &str, channel: &str, platform: &str) -> bool {
+    match channel {
+        "npm" => ["npm", "npm-legacy", "npm-modern"]
+            .into_iter()
+            .any(|method| app_has_direct_installer(tool, method, platform)),
+        "volta" | "nvm" | "fnm" => tool_documents_install_channel(tool, "npm", platform),
+        "pnpm" => ["pnpm", "pnpm-build"]
+            .into_iter()
+            .any(|method| app_has_direct_installer(tool, method, platform)),
+        "yarn" | "bun" | "curl" => app_has_direct_installer(tool, channel, platform),
+        "homebrew" => {
+            app_has_direct_installer(tool, "homebrew", platform)
+                || (platform == "linux" && tool == "copilot")
+        }
+        "powershell" => {
+            app_has_direct_installer(tool, "powershell", platform)
+                || app_has_direct_installer(tool, "cmd", platform)
+        }
+        "scoop" => platform == "windows" && matches!(tool, "claude" | "codex" | "opencode"),
+        "winget" => {
+            platform == "windows"
+                && matches!(tool, "claude" | "codex" | "grok" | "opencode" | "copilot")
+        }
+        "choco" => platform == "windows" && tool == "opencode",
+        "vite" => tool == "opencode",
+        "mise" => tool == "opencode" || (matches!(platform, "macos" | "linux") && tool == "omp"),
+        "nix" => {
+            matches!(platform, "macos" | "linux") && matches!(tool, "openclaw" | "hermes" | "omp")
+        }
+        "macports" => platform == "macos" && tool == "gemini",
+        "msi" => platform == "windows" && tool == "copilot",
+        _ => false,
+    }
+}
+
+fn app_install_command(
+    app: &str,
+    method: InstallMethod,
+    platform: &str,
+) -> Result<&'static str, String> {
+    let method = match method {
+        InstallMethod::Curl => "curl",
+        InstallMethod::Homebrew => "homebrew",
+        InstallMethod::Powershell => "powershell",
+        InstallMethod::Cmd => "cmd",
+        InstallMethod::Npm => "npm",
+        InstallMethod::NpmLegacy => "npm-legacy",
+        InstallMethod::NpmModern => "npm-modern",
+        InstallMethod::Pnpm => "pnpm",
+        InstallMethod::PnpmBuild => "pnpm-build",
+        InstallMethod::Yarn => "yarn",
+        InstallMethod::Bun => "bun",
+    };
+    INSTALLERS
+        .as_ref()
+        .map_err(|_| "Invalid bundled installation catalogue".to_string())?
+        .get(app)
+        .and_then(|channels| channels.get(method))
+        .filter(|installer| installer.platforms.iter().any(|target| target == platform))
+        .map(|installer| installer.command.as_str())
+        .ok_or_else(|| {
+            "This install method is unavailable for the selected app and platform.".into()
+        })
+}
+
+/// Bind a bundled command to the manager resolved by PATH-only preflight.
+#[cfg(any(target_os = "windows", test))]
+fn bind_install_executable(
+    command: &str,
+    manager: &str,
+    executable: &str,
+) -> Result<String, String> {
+    let arguments = command
+        .strip_prefix(manager)
+        .and_then(|tail| tail.strip_prefix(' '))
+        .ok_or("The bundled command does not match the selected package manager.")?;
+    Ok(format!("{executable} {arguments}"))
+}
+
+#[cfg(target_os = "windows")]
+fn windows_manager_batch(command: &str, manager: &str, launcher: &Path) -> Result<String, String> {
+    let launcher = windows_shell_compatible_path(launcher);
+    // This is batch text, with no CALL reparse: percent needs one escaping pass.
+    let executable = win_double_quote(&launcher.to_string_lossy().replace('%', "%%"));
+    let bound = bind_install_executable(command, manager, &executable)?;
+    // A .cmd manager tail-chains the batch; a native manager returns its exit
+    // code at EOF. Neither needs CALL (which corrupts quoted caret paths).
+    Ok(format!("@echo off\r\n@chcp 65001>nul\r\n{bound}\r\n"))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_terminal_method_allowed(
+    method: InstallMethod,
+    preferred_terminal: Option<&str>,
+) -> bool {
+    let terminal = preferred_terminal
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("cmd");
+    match method {
+        InstallMethod::Powershell => matches!(terminal, "powershell" | "wt"),
+        InstallMethod::Cmd => matches!(terminal, "cmd" | "wt"),
+        _ => true,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_system32_dir() -> PathBuf {
+    PathBuf::from(
+        std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows")),
+    )
+    .join("System32")
+}
+
+#[cfg(target_os = "windows")]
+fn windows_cmd_exe() -> PathBuf {
+    windows_system32_dir().join("cmd.exe")
+}
+
+#[cfg(target_os = "windows")]
+fn resolve_windows_powershell() -> Option<PathBuf> {
+    if let Ok(Some(resolved)) = resolve_path_default_entry(
+        "powershell",
+        CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(5))),
+    ) {
+        return Some(resolved.launcher);
+    }
+    let system_powershell = windows_system32_dir()
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    if system_powershell.is_file() {
+        return Some(system_powershell);
+    }
+    resolve_path_default_entry(
+        "pwsh",
+        CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(5))),
+    )
+    .ok()
+    .flatten()
+    .map(|resolved| resolved.launcher)
+}
+
+#[cfg(target_os = "windows")]
+fn resolve_windows_curl() -> Option<PathBuf> {
+    let path_curl = resolve_path_default_entry(
+        "curl",
+        CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(5))),
+    )
+    .ok()
+    .flatten()
+    .map(|resolved| resolved.launcher);
+    if let Some(launcher) = path_curl.as_ref().filter(|path| {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    }) {
+        return Some(launcher.clone());
+    }
+    let system_curl = windows_system32_dir().join("curl.exe");
+    if system_curl.is_file() {
+        return Some(system_curl);
+    }
+    path_curl
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn extract_windows_powershell_installer_url(command: &str) -> Result<&str, String> {
+    let trimmed = command.trim();
+    let url = if let Some(url) = trimmed
+        .strip_prefix("irm ")
+        .and_then(|rest| rest.strip_suffix(" | iex"))
+    {
+        url
+    } else if let Some(url) = trimmed
+        .strip_prefix("iex (irm ")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        url
+    } else {
+        return Err("Unsupported Windows PowerShell installer command.".into());
+    };
+    if !url.starts_with("https://")
+        || url.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+        || url.contains('\'')
+        || url.contains('"')
+        || url.contains('`')
+        || url.contains('$')
+        || url.contains(';')
+        || url.contains('|')
+        || url.contains('&')
+    {
+        return Err("Unsupported Windows PowerShell installer URL.".into());
+    }
+    Ok(url)
+}
+
+#[cfg(any(target_os = "windows", test))]
+const WINDOWS_POWERSHELL_PRELUDE: &str = concat!(
+    r#"$env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"; "#,
+    "$ProgressPreference = 'SilentlyContinue'; ",
+    "$global:__cc_switch_read_host_counts = @{}; ",
+    "$global:__cc_switch_read_host_total = 0; ",
+    "function global:Read-Host { ",
+    "param([Parameter(ValueFromRemainingArguments = $true)] $PromptArgs); ",
+    "$global:__cc_switch_read_host_total++; ",
+    "$key = [string]($PromptArgs -join ' '); ",
+    "$count = if ($global:__cc_switch_read_host_counts.ContainsKey($key)) { $global:__cc_switch_read_host_counts[$key] + 1 } else { 1 }; ",
+    "$global:__cc_switch_read_host_counts[$key] = $count; ",
+    "if ($count -gt 3 -or $global:__cc_switch_read_host_total -gt 16) { ",
+    "throw \"Non-interactive installer requires input: $key\" ",
+    "}; ",
+    "return '' ",
+    "}; ",
+);
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_powershell_non_interactive_script(body: &str) -> String {
+    format!(
+        "{WINDOWS_POWERSHELL_PRELUDE}try {{ {body} }} catch {{ [Console]::Error.WriteLine($_.Exception.Message); $__cc_code = Get-Variable -Name LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue; if ($__cc_code -and $__cc_code -ne 0) {{ exit $__cc_code }} else {{ exit 1 }} }}"
+    )
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_powershell_batch(command: &str, launcher: &Path) -> Result<String, String> {
+    let url = extract_windows_powershell_installer_url(command)?;
+    let launcher = windows_shell_compatible_path(launcher);
+    let executable = win_double_quote(&launcher.to_string_lossy().replace('%', "%%"));
+    // Scope ErrorAction Stop to the download so upstream install.ps1 non-terminating
+    // errors keep their default behavior while network failures abort before iex.
+    let script = windows_powershell_non_interactive_script(&format!(
+        "$__cc_switch_script = Invoke-RestMethod -Uri '{url}' -ErrorAction Stop; Invoke-Expression $__cc_switch_script"
+    ));
+    let encoded = tool_lifecycle_command::powershell_encoded_command(&script);
+    Ok(format!(
+        "@echo off\r\n@chcp 65001>nul\r\n{executable} -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}\r\n"
+    ))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn extract_windows_cmd_installer_url(command: &str) -> Result<&str, String> {
+    let rest = command
+        .trim()
+        .strip_prefix("curl -fsSL ")
+        .ok_or_else(|| "Unsupported Windows CMD installer command.".to_string())?;
+    let (url, tail) = rest
+        .split_once(" -o install.cmd && install.cmd")
+        .ok_or_else(|| "Unsupported Windows CMD installer command.".to_string())?;
+    if !matches!(tail, "" | " && del install.cmd")
+        || !url.starts_with("https://")
+        || url.chars().any(char::is_whitespace)
+        || url.contains('"')
+        || url.contains('%')
+        || url.contains('&')
+        || url.contains('|')
+    {
+        return Err("Unsupported Windows CMD installer URL.".into());
+    }
+    Ok(url)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_cmd_batch(command: &str, curl_launcher: &Path) -> Result<String, String> {
+    let url = extract_windows_cmd_installer_url(command)?;
+    let curl_launcher = windows_shell_compatible_path(curl_launcher);
+    let is_batch_shim = curl_launcher
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+    // `call` runs a second percent-expansion pass on batch wrappers, so double again.
+    let escaped_path = if is_batch_shim {
+        curl_launcher.to_string_lossy().replace('%', "%%%%")
+    } else {
+        curl_launcher.to_string_lossy().replace('%', "%%")
+    };
+    let executable = win_double_quote(&escaped_path);
+    let curl_invocation = if is_batch_shim {
+        format!("call {executable}")
+    } else {
+        executable
+    };
+    // Run inside the auto-cleaned temp script directory (%~dp0) rather than
+    // System32, and tail-chain install.cmd without CALL.
+    Ok(format!(
+        "@echo off\r\n@chcp 65001>nul\r\ncd /d \"%~dp0\" || exit /b %errorlevel%\r\n{curl_invocation} -fsSL \"{url}\" -o \"%~dp0install.cmd\"\r\nif errorlevel 1 exit /b %errorlevel%\r\n\"%~dp0install.cmd\"\r\n"
+    ))
+}
+
+/// Check only known package managers in the same PATH used by the installer.
+pub async fn get_install_manager_availability(
+    methods: Vec<InstallMethod>,
+) -> Result<HashMap<String, bool>, String> {
+    tokio::task::spawn_blocking(move || install_manager_availability(&methods, true))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+fn install_manager_availability(methods: &[InstallMethod], passive: bool) -> HashMap<String, bool> {
+    let managers = [
+        ("npm", "npm"),
+        ("pnpm", "pnpm"),
+        ("yarn", "yarn"),
+        ("bun", "bun"),
+        ("node", "node"),
+        ("curl", "curl"),
+        ("homebrew", "brew"),
+    ];
+    #[cfg(not(target_os = "windows"))]
+    let login_env = login_shell_env(CommandDeadline::from_timeout(Some(
+        std::time::Duration::from_secs(10),
+    )));
+    #[cfg(not(target_os = "windows"))]
+    let path = {
+        let inherited = std::env::var("PATH").unwrap_or_default();
+        login_env
+            .as_ref()
+            .and_then(|env| env.path.clone())
+            .map_or_else(
+                || inherited.clone(),
+                |path| merge_path_segments(&path, &inherited),
+            )
+    };
+    #[cfg(target_os = "windows")]
+    let path = effective_path_string();
+    #[cfg(not(target_os = "windows"))]
+    let vars = login_env
+        .as_ref()
+        .map_or(&[][..], |env| env.vars.as_slice());
+    #[cfg(target_os = "windows")]
+    let vars = &[][..];
+    let mut result: HashMap<String, bool> = managers
+        .into_iter()
+        .map(|(key, executable)| {
+            #[cfg(not(target_os = "windows"))]
+            let available = std::process::Command::new("/bin/sh")
+                .args(["-c", &format!("command -v {executable}")])
+                .env("PATH", &path)
+                .output()
+                .is_ok_and(|output| output.status.success());
+            #[cfg(target_os = "windows")]
+            let available = resolve_path_default_entry(
+                executable,
+                CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(5))),
+            )
+            .is_ok_and(|entry| entry.is_some());
+            let available = available
+                && (key != "yarn"
+                    || !methods.contains(&InstallMethod::Yarn)
+                    || manager_query(&path, vars, "yarn", passive)
+                        .map_or(passive, |version| is_yarn_classic(&version)));
+            let available = available
+                && (key != "pnpm"
+                    || !methods.iter().any(|method| {
+                        matches!(method, InstallMethod::Pnpm | InstallMethod::PnpmBuild)
+                    })
+                    || manager_query(&path, vars, "pnpm", passive)
+                        .map_or(passive, |output| Path::new(output.trim()).is_absolute()));
+            (key.to_owned(), available)
+        })
+        .collect();
+    if methods
+        .iter()
+        .any(|method| matches!(method, InstallMethod::NpmLegacy | InstallMethod::NpmModern))
+    {
+        let modern = if result.get("npm") == Some(&true) && result.get("node") == Some(&true) {
+            manager_query(&path, vars, "npm", passive)
+                .and_then(|version| npm_supports_script_allowlist(&version))
+        } else {
+            None
+        };
+        result.insert("npm-legacy".into(), modern == Some(false));
+        result.insert("npm-modern".into(), modern == Some(true));
+    }
+    if methods.contains(&InstallMethod::PnpmBuild) {
+        let available = result.get("pnpm") == Some(&true)
+            && manager_query(&path, vars, "pnpm-version", passive)
+                .map_or(passive, |version| pnpm_supports_allow_build(&version));
+        result.insert("pnpm-build".into(), available);
+    }
+    if methods.contains(&InstallMethod::Powershell) {
+        #[cfg(target_os = "windows")]
+        let available = resolve_windows_powershell().is_some();
+        #[cfg(not(target_os = "windows"))]
+        let available = false;
+        result.insert("powershell".into(), available);
+    }
+    if methods.contains(&InstallMethod::Cmd) {
+        #[cfg(target_os = "windows")]
+        let available = windows_cmd_exe().is_file() && resolve_windows_curl().is_some();
+        #[cfg(not(target_os = "windows"))]
+        let available = false;
+        result.insert("cmd".into(), available);
+    }
+    result
+}
+
+fn manager_query(
+    path: &str,
+    vars: &[(String, String)],
+    manager: &'static str,
+    passive: bool,
+) -> Option<String> {
+    let (executable, args): (&str, &[&str]) = match manager {
+        "npm" => ("npm", &["--version"]),
+        "yarn" => ("yarn", &["--version"]),
+        "pnpm" => ("pnpm", &["bin", "-g"]),
+        "pnpm-version" => ("pnpm", &["--version"]),
+        "npm-prefix" => ("npm", &["prefix", "-g"]),
+        "bun-bin" => ("bun", &["pm", "bin", "-g"]),
+        "yarn-bin" => ("yarn", &["global", "bin"]),
+        "yarn-dir" => ("yarn", &["global", "dir"]),
+        _ => return None,
+    };
+    use std::process::Stdio;
+    #[cfg(not(target_os = "windows"))]
+    let mut command = std::process::Command::new(executable);
+    #[cfg(not(target_os = "windows"))]
+    command.args(args);
+    #[cfg(target_os = "windows")]
+    let query_script_dir = tempfile::Builder::new()
+        .prefix("cc_switch_manager_")
+        .tempdir()
+        .ok()?;
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let resolved = resolve_path_default_entry(
+            executable,
+            CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(5))),
+        )
+        .ok()
+        .flatten()?;
+        let batch = query_script_dir.path().join("query.bat");
+        let invocation = format!("{executable} {}", args.join(" "));
+        std::fs::write(
+            &batch,
+            windows_manager_batch(&invocation, executable, &resolved.launcher).ok()?,
+        )
+        .ok()?;
+        windows_lifecycle_command(&batch, path)
+    };
+    #[cfg(not(target_os = "windows"))]
+    // Even read-only global queries may load project-local package-manager
+    // plugins (for example .pnpmfile.cjs). Never inherit the launch project.
+    command.current_dir(crate::config::get_home_dir());
+    command
+        .env("PATH", path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(not(target_os = "windows"))]
+    {
+        apply_login_shell_vars(&mut command, vars);
+        isolate_child_process_group(&mut command);
+    }
+    #[cfg(target_os = "windows")]
+    let _ = vars;
+    if passive {
+        command.env("COREPACK_ENABLE_NETWORK", "0");
+    }
+    let child = command.spawn().ok()?;
+    wait_child_output(
+        child,
+        CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(5))),
+    )
+    .ok()
+    .filter(|output| output.status.success())
+    .map(|output| decode_command_output(&output.stdout))
+}
+
+struct ManagerBinEntry {
+    started: std::time::Instant,
+    published: std::time::Instant,
+    path: Option<PathBuf>,
+}
+type ManagerBinCache = HashMap<&'static str, ManagerBinEntry>;
+static MANAGER_BIN_CACHE: LazyLock<std::sync::Mutex<ManagerBinCache>> =
+    LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+fn manager_bin_queries(method: Option<InstallMethod>) -> &'static [&'static str] {
+    match method {
+        Some(InstallMethod::Npm | InstallMethod::NpmLegacy | InstallMethod::NpmModern) => {
+            &["npm-prefix"]
+        }
+        Some(InstallMethod::Pnpm | InstallMethod::PnpmBuild) => &["pnpm"],
+        Some(InstallMethod::Yarn) => &["yarn-bin", "yarn-dir"],
+        Some(InstallMethod::Bun) => &["bun-bin"],
+        Some(_) => &[],
+        None => &["npm-prefix", "pnpm", "yarn-bin", "yarn-dir", "bun-bin"],
+    }
+}
+
+pub(super) fn manager_bin_paths() -> Vec<PathBuf> {
+    MANAGER_BIN_CACHE
+        .lock()
+        .ok()
+        .map(|cache| {
+            manager_bin_queries(None)
+                .iter()
+                .filter_map(|query| {
+                    cache
+                        .get(query)
+                        .and_then(|entry| entry.path.clone())
+                        .map(|path| {
+                            if *query == "yarn-dir" {
+                                path.join("node_modules/.bin")
+                            } else {
+                                path
+                            }
+                        })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn configured_yarn_global_dir() -> Option<PathBuf> {
+    static QUERY_LOCK: LazyLock<std::sync::Mutex<()>> = LazyLock::new(|| std::sync::Mutex::new(()));
+    let _guard = QUERY_LOCK.lock().ok()?;
+    let fresh = MANAGER_BIN_CACHE
+        .lock()
+        .ok()?
+        .get("yarn-dir")
+        .is_some_and(|entry| entry.published.elapsed().as_secs() < 2);
+    if !fresh {
+        refresh_manager_bins(Some(InstallMethod::Yarn));
+    }
+    MANAGER_BIN_CACHE.lock().ok()?.get("yarn-dir")?.path.clone()
+}
+
+fn refresh_manager_bins(method: Option<InstallMethod>) {
+    let queries = manager_bin_queries(method);
+    let queries: Vec<_> = if method.is_none() {
+        let Ok(cache) = MANAGER_BIN_CACHE.lock() else {
+            return;
+        };
+        queries
+            .iter()
+            .copied()
+            .filter(|query| {
+                cache
+                    .get(query)
+                    .is_none_or(|entry| entry.published.elapsed().as_secs() >= 2)
+            })
+            .collect()
+    } else {
+        queries.to_vec()
+    };
+    if queries.is_empty() {
+        return;
+    }
+    let checked = std::time::Instant::now();
+    let paths = discover_manager_bins(&queries);
+    if let Ok(mut cache) = MANAGER_BIN_CACHE.lock() {
+        for (query, path) in paths {
+            if cache
+                .get(query)
+                .is_none_or(|entry| entry.started <= checked)
+            {
+                let path = path.or_else(|| cache.get(query).and_then(|entry| entry.path.clone()));
+                cache.insert(
+                    query,
+                    ManagerBinEntry {
+                        started: checked,
+                        published: std::time::Instant::now(),
+                        path,
+                    },
+                );
+            }
+        }
+    }
+}
+
+fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<PathBuf>)> {
+    #[cfg(not(target_os = "windows"))]
+    let env = login_shell_env(CommandDeadline::from_timeout(Some(
+        std::time::Duration::from_secs(10),
+    )));
+    #[cfg(not(target_os = "windows"))]
+    let path = env
+        .as_ref()
+        .and_then(|env| env.path.as_deref())
+        .map_or_else(
+            || std::env::var("PATH").unwrap_or_default(),
+            |path| merge_path_segments(path, &std::env::var("PATH").unwrap_or_default()),
+        );
+    #[cfg(target_os = "windows")]
+    let path = effective_path_string();
+    #[cfg(not(target_os = "windows"))]
+    let vars = env.as_ref().map_or(&[][..], |env| env.vars.as_slice());
+    #[cfg(target_os = "windows")]
+    let vars = &[][..];
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = queries
+            .iter()
+            .map(|&query| {
+                let path = &path;
+                scope.spawn(move || {
+                    let directory = manager_query(path, vars, query, true)
+                        .map(|output| PathBuf::from(output.trim()))
+                        .filter(|directory| directory.is_absolute());
+                    #[cfg(not(target_os = "windows"))]
+                    let directory = directory.map(|directory| {
+                        if query == "npm-prefix" {
+                            directory.join("bin")
+                        } else {
+                            directory
+                        }
+                    });
+                    (query, directory)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| handle.join().ok())
+            .collect()
+    })
+}
+
+fn npm_supports_script_allowlist(version: &str) -> Option<bool> {
+    let mut parts = version.trim().split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next()?.parse::<u32>().ok()?;
+    let _patch = parts.next()?.parse::<u32>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor) >= (11, 16))
+}
+
+fn pnpm_supports_allow_build(version: &str) -> bool {
+    let mut parts = version.trim().split('.');
+    let parsed = parts
+        .next()
+        .and_then(|major| major.parse::<u32>().ok())
+        .zip(parts.next().and_then(|minor| minor.parse::<u32>().ok()));
+    parsed.is_some_and(|version| version >= (10, 4))
+}
+
+fn is_yarn_classic(version: &str) -> bool {
+    let mut parts = version.trim().split('.');
+    parts.next() == Some("1")
+        && parts.next().is_some_and(|part| part.parse::<u32>().is_ok())
+        && parts.next().is_some_and(|part| part.parse::<u32>().is_ok())
+        && parts.next().is_none()
+}
+
+// Keep Tauri's optional IPC arguments compatible with existing callers.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_tool_lifecycle_action(
     progress: ToolLifecycleProgress,
     tools: Vec<String>,
     action: String,
     wsl_shell_by_tool: Option<HashMap<String, WslShellPreferenceInput>>,
     uninstall_plan: Option<ToolUninstallPlan>,
+    update_plan: Option<ToolUpdatePlan>,
+    confirmed_update: Option<String>,
+    install_method: Option<InstallMethod>,
 ) -> Result<(), String> {
+    if let Some(method) = install_method {
+        if action != "install"
+            || tools.len() != 1
+            || confirmed_update.is_some()
+            || update_plan.is_some()
+            || uninstall_plan.is_some()
+        {
+            return Err("Select one app and one installation method.".into());
+        }
+        let app_id = if tools[0] == "claude-desktop" {
+            "claude-desktop"
+        } else {
+            normalize_requested_tools(&tools)
+                .into_iter()
+                .next()
+                .ok_or("Unsupported installation target.")?
+        };
+        if cfg!(all(target_os = "windows", target_arch = "aarch64"))
+            && matches!(app_id, "qoder" | "qodercn")
+        {
+            return Err("Qoder CLI does not support native Windows ARM64.".into());
+        }
+        let command = app_install_command(app_id, method, std::env::consts::OS)?.to_owned();
+        #[cfg(target_os = "windows")]
+        if !windows_terminal_method_allowed(
+            method,
+            crate::settings::get_preferred_terminal().as_deref(),
+        ) {
+            return Err("This terminal installation method is disabled because it does not match your preferred terminal.".into());
+        }
+        let requested = vec![app_id];
+        let queued = progress.clone();
+        return TOOL_LIFECYCLE
+            .run_with_queue_notice(
+                requested,
+                move || queued.queued(),
+                move |_| {
+                    progress.running();
+                    // Channel-specific installers run on the host, independently of WSL.
+                    if app_id != "claude-desktop" {
+                        ensure_installation_scan_complete(app_id)?;
+                    }
+                    let available = install_manager_availability(&[method], false);
+                    let manager = match method {
+                        InstallMethod::Npm
+                        | InstallMethod::NpmLegacy
+                        | InstallMethod::NpmModern => "npm",
+                        InstallMethod::Pnpm | InstallMethod::PnpmBuild => "pnpm",
+                        InstallMethod::Yarn => "yarn",
+                        InstallMethod::Bun => "bun",
+                        InstallMethod::Curl => "curl",
+                        InstallMethod::Homebrew => "homebrew",
+                        InstallMethod::Powershell => "powershell",
+                        InstallMethod::Cmd => "cmd",
+                    };
+                    if !available.get(manager).copied().unwrap_or(false) {
+                        return Err(if manager == "yarn" {
+                            "Yarn Classic (1.x) is required for global installs.".into()
+                        } else if manager == "pnpm" {
+                            "pnpm global bin directory is unavailable. Run pnpm setup in your terminal and restart CC Switch.".into()
+                        } else if manager == "powershell" {
+                            "PowerShell is not available.".into()
+                        } else if manager == "cmd" {
+                            "Command Prompt (CMD) or curl is not available in PATH.".into()
+                        } else {
+                            format!("{manager} is not available in PATH.")
+                        });
+                    }
+                    if matches!(method, InstallMethod::NpmLegacy | InstallMethod::NpmModern) {
+                        let key = if method == InstallMethod::NpmLegacy { "npm-legacy" } else { "npm-modern" };
+                        if available.get(key) != Some(&true) {
+                            return Err("The selected installation command does not match the detected npm version.".into());
+                        }
+                    }
+                    if manager == "npm" && !available.get("node").copied().unwrap_or(false) {
+                        return Err("Node.js is not available in PATH.".into());
+                    }
+                    if method == InstallMethod::PnpmBuild && available.get("pnpm-build") != Some(&true) {
+                        return Err("This installation requires pnpm 10.4 or newer.".into());
+                    }
+                    #[cfg(target_os = "windows")]
+                    let command = match method {
+                        InstallMethod::Powershell => {
+                            let launcher = resolve_windows_powershell()
+                                .ok_or_else(|| "PowerShell is no longer available.".to_string())?;
+                            windows_powershell_batch(&command, &launcher)?
+                        }
+                        InstallMethod::Cmd => {
+                            let launcher = resolve_windows_curl()
+                                .ok_or_else(|| "curl is no longer available in PATH.".to_string())?;
+                            windows_cmd_batch(&command, &launcher)?
+                        }
+                        _ => {
+                            let resolved = resolve_path_default_entry(
+                                manager,
+                                CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(5))),
+                            )?
+                            .ok_or_else(|| format!("{manager} is no longer available in PATH."))?;
+                            windows_manager_batch(&command, manager, &resolved.launcher)?
+                        }
+                    };
+                    run_tool_lifecycle_silently(&command, "tool_install", &progress)
+                },
+            )
+            .await;
+    }
     let requested = normalize_requested_tools(&tools);
     if requested.is_empty() {
         return Err("No supported tools selected".to_string());
     }
 
     if action == "uninstall" {
+        if update_plan.is_some() || confirmed_update.is_some() {
+            return Err("Uninstall requires only an uninstall plan.".into());
+        }
         let plan = uninstall_plan.ok_or("Preview the uninstall plan before confirming.")?;
         if requested.len() != 1 || requested[0] != plan.tool {
             return Err("The uninstall plan does not match the selected tool.".into());
@@ -477,7 +1497,34 @@ pub(crate) async fn run_tool_lifecycle_action(
                         let pref = wsl_shell_by_tool
                             .as_ref()
                             .and_then(|prefs| prefs.get(*tool));
+                        let removed_preference = plan
+                            .wsl_distro
+                            .is_none()
+                            .then(|| {
+                                let launcher = Path::new(&plan.path);
+                                let verified_real = launcher
+                                    .canonicalize()
+                                    .ok()
+                                    .filter(|real| real == Path::new(&plan.real_path));
+                                crate::settings::cli_installation_policy(tool)
+                                    .0
+                                    .filter(|saved| {
+                                        crate::settings::matches_cli_installation(
+                                            saved,
+                                            launcher,
+                                            verified_real.as_deref(),
+                                        )
+                                    })
+                            })
+                            .flatten();
                         tool_uninstall::uninstall(tool, pref, &plan, &progress)?;
+                        if let Some(saved) = removed_preference {
+                            if let Err(err) =
+                                crate::settings::clear_cli_preference_if_unchanged(tool, &saved)
+                            {
+                                log::warn!("Could not clear CLI preference for {tool}: {err}");
+                            }
+                        }
                     }
                     Ok(())
                 },
@@ -485,12 +1532,26 @@ pub(crate) async fn run_tool_lifecycle_action(
             .await;
     }
     let action = ToolLifecycleAction::from_str(&action)?;
-    if matches!(action, ToolLifecycleAction::Update) {
+    if let Some(plan) = &update_plan {
+        if !matches!(action, ToolLifecycleAction::Update)
+            || requested.as_slice() != [plan.tool.as_str()]
+        {
+            return Err("The update plan does not match the selected tool.".into());
+        }
+        tool_node_requirement::ensure_selected_update_node(plan).await?;
+    } else if matches!(action, ToolLifecycleAction::Update) {
         for tool in &requested {
             tool_node_requirement::ensure_update_node(tool).await?;
         }
     }
 
+    if confirmed_update.is_some()
+        && (update_plan.is_some()
+            || requested.len() != 1
+            || !matches!(action, ToolLifecycleAction::Update))
+    {
+        return Err("Update confirmation must match one requested update.".into());
+    }
     let label = match action {
         ToolLifecycleAction::Install => "tool_install",
         ToolLifecycleAction::Update => "tool_update",
@@ -499,18 +1560,86 @@ pub(crate) async fn run_tool_lifecycle_action(
     // 排队结束后再探测安装目标，与执行一起持锁，避免读到另一升级的中间状态。
 
     let queued = progress.clone();
-    TOOL_LIFECYCLE
+    let codex = requested.contains(&"codex");
+    let result = TOOL_LIFECYCLE
         .run_with_queue_notice(
             requested,
             move || queued.queued(),
             move |tools| {
                 progress.running();
-                let command_line =
-                    build_tool_lifecycle_command(tools, action, wsl_shell_by_tool.as_ref())?;
+                #[cfg(target_os = "windows")]
+                let opencode_wsl =
+                    if matches!(action, ToolLifecycleAction::Update) && tools == ["opencode"] {
+                        wsl_distro_for_tool("opencode")
+                    } else {
+                        None
+                    };
+                #[cfg(target_os = "windows")]
+                if let Some(distro) = opencode_wsl {
+                    if confirmed_update.is_some() || update_plan.is_some() {
+                        return Err(
+                            "The installation environment changed. Confirm the update again."
+                                .into(),
+                        );
+                    }
+                    let pref = wsl_shell_by_tool
+                        .as_ref()
+                        .and_then(|prefs| prefs.get("opencode"));
+                    let process = tool_uninstall::wsl_opencode_update_process(&distro, pref)?;
+                    let output = tool_lifecycle_progress::run_with_progress(process, &progress)
+                        .map_err(|e| format!("Cannot start the OpenCode WSL update: {e}"))?;
+                    return finish_lifecycle_output(&output);
+                }
+                let command_line = if let Some(plan) = update_plan.as_ref() {
+                    checked_tool_update_command(tools[0], plan)?
+                } else {
+                    build_tool_lifecycle_command(
+                        tools,
+                        action,
+                        wsl_shell_by_tool.as_ref(),
+                        confirmed_update.as_deref(),
+                    )?
+                };
+                #[cfg(target_os = "windows")]
+                if let Some(plan) = update_plan
+                    .as_ref()
+                    .filter(|plan| plan.tool == "agy" && plan.source == "powershell")
+                {
+                    // Upstream `agy update` aborts the 300+ MB download after a fixed
+                    // ten-minute deadline; download the official binary ourselves instead.
+                    // checked_tool_update_command has just revalidated the exact copy.
+                    let curl = resolve_windows_curl()
+                        .ok_or("curl.exe is required to update Antigravity CLI.")?;
+                    let script = agy_update_windows_script(Path::new(&plan.path), &curl)
+                        .ok_or("Unsupported Windows architecture for Antigravity CLI updates.")?;
+                    return run_tool_lifecycle_powershell(&script, &progress);
+                }
+                #[cfg(target_os = "windows")]
+                if let Some(plan) = update_plan
+                    .as_ref()
+                    .filter(|plan| plan.tool == "omp" && plan.source == "curl")
+                {
+                    // checked_tool_update_command has just revalidated the exact copy.
+                    // Direct argv avoids cmd's 8191-character limit and path expansion.
+                    let process = omp_native_update_process(
+                        Path::new(&plan.path),
+                        &crate::config::get_home_dir(),
+                        &effective_path_os().unwrap_or_default(),
+                    )
+                    .ok_or("Cannot construct the selected Oh My Pi update process.")?;
+                    let output = tool_lifecycle_progress::run_with_progress(process, &progress)
+                        .map_err(|error| format!("Cannot start the Oh My Pi update: {error}"))?;
+                    return finish_lifecycle_output(&output);
+                }
                 run_tool_lifecycle_silently(&command_line, label, &progress)
             },
         )
-        .await
+        .await;
+    if codex && result.is_ok() {
+        // 模型目录里的 GPT 行按 Codex 自带的列表写：升级后重读一次。
+        crate::services::provider::codex_official_models::recheck_bundled_after_upgrade();
+    }
+    result
 }
 
 /// 静默执行工具安装/更新脚本：直接捕获子进程输出并阻塞到命令真正结束，
@@ -528,7 +1657,11 @@ fn run_tool_lifecycle_silently(
     // command_line 是 bash 风格脚本（含 `set -e` 与多行命令）；强制用 bash 执行，
     // 避免用户默认 shell 为 fish/zsh 时 `set -e` 等语义不一致。
     let mut cmd = Command::new("bash");
-    cmd.arg("-c").arg(command_line);
+    cmd.arg("-c")
+        .arg(command_line)
+        // Install/update is a user-global operation. Do not load project-local
+        // Yarn delegation or package-manager configuration from an inherited CWD.
+        .current_dir(crate::config::get_home_dir());
     // GUI 启动时，安装脚本的 node/npm 子进程也需要登录 shell 的 PATH 和 Vite+ 目录。
     if let Some(login_env) = login_shell_env(None) {
         if let Some(login_path) = login_env.path.as_deref() {
@@ -542,6 +1675,412 @@ fn run_tool_lifecycle_silently(
     let output = tool_lifecycle_progress::run_with_progress(cmd, progress)
         .map_err(|e| format!("启动安装进程失败: {e}"))?;
     finish_lifecycle_output(&output)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn normalize_windows_proxy_url(raw: &str, cc_switch_port: u16) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    };
+    let parsed = url::Url::parse(&with_scheme).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    let is_loopback = matches!(
+        host.to_ascii_lowercase().as_str(),
+        "localhost" | "127.0.0.1" | "::1" | "[::1]"
+    );
+    if is_loopback && parsed.port() == Some(cc_switch_port) {
+        return None;
+    }
+    Some(with_scheme)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn parse_windows_system_proxy(
+    proxy_server: &str,
+    cc_switch_port: u16,
+) -> (Option<String>, Option<String>) {
+    let trimmed = proxy_server.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+    if !trimmed.contains('=') {
+        let single = normalize_windows_proxy_url(trimmed, cc_switch_port);
+        return (single.clone(), single);
+    }
+    let mut http_proxy = None;
+    let mut https_proxy = None;
+    for entry in trimmed.split(';') {
+        let Some((scheme, value)) = entry.trim().split_once('=') else {
+            continue;
+        };
+        match scheme.trim().to_ascii_lowercase().as_str() {
+            "http" => {
+                http_proxy = normalize_windows_proxy_url(value, cc_switch_port);
+            }
+            "https" => {
+                https_proxy = normalize_windows_proxy_url(value, cc_switch_port);
+            }
+            _ => {}
+        }
+    }
+    if https_proxy.is_none() {
+        https_proxy = http_proxy.clone();
+    }
+    (http_proxy, https_proxy)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_proxy_override_to_no_proxy(override_str: Option<&str>) -> String {
+    let mut entries = Vec::new();
+    let mut push_unique = |item: &str| {
+        if !item.is_empty() && !entries.iter().any(|existing| existing == item) {
+            entries.push(item.to_string());
+        }
+    };
+    if let Some(raw) = override_str {
+        for part in raw.split(';') {
+            let item = part.trim();
+            if item.is_empty() {
+                continue;
+            }
+            if item.eq_ignore_ascii_case("<local>") {
+                push_unique("localhost");
+                push_unique("127.0.0.1");
+                push_unique("::1");
+            } else {
+                push_unique(item);
+            }
+        }
+    }
+    if entries.is_empty() {
+        return "localhost,127.0.0.1,::1".to_string();
+    }
+    entries.join(",")
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn find_git_bash_in_path(path_env: &str) -> Option<PathBuf> {
+    for dir in std::env::split_paths(path_env) {
+        if !dir.join("git.exe").is_file() {
+            continue;
+        }
+        let mut roots = vec![dir.clone()];
+        if let Some(parent) = dir.parent() {
+            roots.push(parent.to_path_buf());
+            if let Some(grandparent) = parent.parent() {
+                roots.push(grandparent.to_path_buf());
+            }
+        }
+        for root in roots {
+            for candidate in [
+                root.join("bin").join("bash.exe"),
+                root.join("usr").join("bin").join("bash.exe"),
+            ] {
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_system_proxy_env(cmd: &mut std::process::Command) {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    if crate::proxy::http_client::get_current_proxy_url().is_some() {
+        return;
+    }
+    if ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]
+        .into_iter()
+        .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
+    {
+        return;
+    }
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(key) = hkcu.open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+    else {
+        return;
+    };
+    let enabled: u32 = key.get_value("ProxyEnable").unwrap_or(0);
+    if enabled != 1 {
+        return;
+    }
+    let Ok(proxy_server): Result<String, _> = key.get_value("ProxyServer") else {
+        return;
+    };
+    let cc_switch_port = crate::proxy::http_client::get_proxy_port();
+    let (http_proxy, https_proxy) = parse_windows_system_proxy(&proxy_server, cc_switch_port);
+    if http_proxy.is_none() && https_proxy.is_none() {
+        return;
+    }
+    if let Some(url) = &http_proxy {
+        cmd.env("HTTP_PROXY", url);
+        cmd.env("http_proxy", url);
+    }
+    if let Some(url) = &https_proxy {
+        cmd.env("HTTPS_PROXY", url);
+        cmd.env("https_proxy", url);
+    }
+    if std::env::var_os("NO_PROXY").is_none_or(|v| v.is_empty())
+        && std::env::var_os("no_proxy").is_none_or(|v| v.is_empty())
+    {
+        let proxy_override: Option<String> = key.get_value("ProxyOverride").ok();
+        let no_proxy = windows_proxy_override_to_no_proxy(proxy_override.as_deref());
+        cmd.env("NO_PROXY", &no_proxy);
+        cmd.env("no_proxy", &no_proxy);
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn curlrc_sets_revocation_option(contents: &str) -> bool {
+    let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
+    contents.lines().any(|line| {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            return false;
+        }
+        let token = trimmed.strip_prefix("--").unwrap_or(trimmed);
+        let option = token
+            .split(|c: char| c.is_ascii_whitespace() || c == '=' || c == ':')
+            .next()
+            .unwrap_or("");
+        matches!(
+            option,
+            "ssl-revoke-best-effort"
+                | "no-ssl-revoke-best-effort"
+                | "ssl-no-revoke"
+                | "no-ssl-no-revoke"
+        )
+    })
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn push_dot_and_underscore_curlrc(candidates: &mut Vec<PathBuf>, dir: &Path) {
+    candidates.push(dir.join(".curlrc"));
+    candidates.push(dir.join("_curlrc"));
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn push_unique_dir(dirs: &mut Vec<PathBuf>, dir: PathBuf) {
+    if !dirs.iter().any(|existing| existing == &dir) {
+        dirs.push(dir);
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn scoop_shim_target_dir(shim_path: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(shim_path).ok()?;
+    let target = scoop_target_path_from_shim_text(&text)?;
+    let target_path = Path::new(&target);
+    let resolved = if target_path.is_absolute() {
+        target_path.to_path_buf()
+    } else {
+        shim_path.parent()?.join(target_path)
+    };
+    resolved
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(windows_shell_compatible_path)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn find_curl_exe_dirs_in_path(path_env: &str) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for dir in std::env::split_paths(path_env) {
+        if !dir.is_absolute() {
+            continue;
+        }
+        let candidate = dir.join("curl.exe");
+        if candidate.is_file() {
+            // Scoop 的 shim exe 会启动 `.shim` 指向的真身 `curl.exe`，真身读取的是
+            // 其自身所在目录的 `.curlrc`/`_curlrc`，因此真身目录必须排在 shim 目录前面。
+            if let Some(shim_dir) = scoop_shim_target_dir(&dir.join("curl.shim")) {
+                push_unique_dir(&mut dirs, shim_dir);
+            }
+            push_unique_dir(&mut dirs, dir.clone());
+            if let Ok(real) = candidate.canonicalize() {
+                if let Some(real_dir) = real.parent() {
+                    push_unique_dir(&mut dirs, windows_shell_compatible_path(real_dir));
+                }
+            }
+            break;
+        }
+    }
+    dirs
+}
+
+/// Match curl's Windows config lookup order (`tool_findfile.c`):
+/// `CURL_HOME` (`.curlrc`/`_curlrc`) → `XDG_CONFIG_HOME` (`curlrc`, no dot) →
+/// `HOME` → `USERPROFILE` → `APPDATA` → `USERPROFILE\Application Data` →
+/// `HOME\.config\curlrc` (when `XDG_CONFIG_HOME` is unset) → `curl.exe` directory.
+#[cfg(any(target_os = "windows", test))]
+fn build_windows_curlrc_candidates(
+    curl_home: Option<&Path>,
+    xdg_config_home: Option<&Path>,
+    home: Option<&Path>,
+    userprofile: Option<&Path>,
+    appdata: Option<&Path>,
+    curl_exe_dirs: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = curl_home {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = xdg_config_home {
+        candidates.push(dir.join("curlrc"));
+    }
+    if let Some(dir) = home {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = userprofile {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = appdata {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = userprofile {
+        push_dot_and_underscore_curlrc(&mut candidates, &dir.join("Application Data"));
+    }
+    if xdg_config_home.is_none() {
+        if let Some(dir) = home {
+            candidates.push(dir.join(".config").join("curlrc"));
+        }
+    }
+    for dir in curl_exe_dirs {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    candidates
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn find_existing_windows_curlrc(candidates: &[PathBuf]) -> Option<PathBuf> {
+    candidates.iter().find(|path| path.is_file()).cloned()
+}
+
+/// Build a temporary `CURL_HOME` config enabling `ssl-revoke-best-effort` so Windows
+/// `curl.exe` (Schannel) does not fail with `CRYPT_E_REVOCATION_OFFLINE` when CRL/OCSP
+/// endpoints are unreachable behind a proxy or firewall. Preserves any existing user
+/// curlrc and backs off if the user already configured revocation behavior or if the
+/// existing file cannot be read.
+#[cfg(any(target_os = "windows", test))]
+fn prepare_windows_curl_home(script_dir: &Path, candidates: &[PathBuf]) -> Option<PathBuf> {
+    let content = if let Some(existing) = find_existing_windows_curlrc(candidates) {
+        let raw = std::fs::read_to_string(&existing).ok()?;
+        let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+        if curlrc_sets_revocation_option(raw) {
+            return None;
+        }
+        if raw.is_empty() {
+            "ssl-revoke-best-effort\n".to_string()
+        } else if raw.ends_with('\n') {
+            format!("{raw}ssl-revoke-best-effort\n")
+        } else {
+            format!("{raw}\nssl-revoke-best-effort\n")
+        }
+    } else {
+        "ssl-revoke-best-effort\n".to_string()
+    };
+
+    for name in ["_curlrc", ".curlrc"] {
+        std::fs::write(script_dir.join(name), content.as_bytes()).ok()?;
+    }
+    Some(script_dir.to_path_buf())
+}
+
+#[cfg(target_os = "windows")]
+fn windows_curlrc_candidates(effective_path: &str) -> Vec<PathBuf> {
+    let env_dir = |key: &str| {
+        std::env::var_os(key)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let curl_home = env_dir("CURL_HOME");
+    let xdg_config_home = env_dir("XDG_CONFIG_HOME");
+    let home = env_dir("HOME");
+    let userprofile = env_dir("USERPROFILE");
+    let appdata = env_dir("APPDATA");
+    let mut curl_exe_dirs = find_curl_exe_dirs_in_path(effective_path);
+    if curl_exe_dirs.is_empty() {
+        let system32 = windows_system32_dir();
+        if system32.join("curl.exe").is_file() {
+            curl_exe_dirs.push(system32);
+        }
+    }
+    build_windows_curlrc_candidates(
+        curl_home.as_deref(),
+        xdg_config_home.as_deref(),
+        home.as_deref(),
+        userprofile.as_deref(),
+        appdata.as_deref(),
+        &curl_exe_dirs,
+    )
+}
+
+/// Windows `curl.exe` resolves `CURL_HOME` via ANSI file APIs and fails to open `_curlrc`
+/// when `CURL_HOME` contains non-ASCII characters (such as localized user profile names).
+/// Convert non-ASCII paths to their 8.3 short path when available.
+#[cfg(target_os = "windows")]
+fn windows_curl_home_path(path: &Path) -> PathBuf {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+
+    let compatible = windows_shell_compatible_path(path);
+    if compatible.to_string_lossy().is_ascii() {
+        return compatible;
+    }
+    let wide: Vec<u16> = compatible
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let needed = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
+    if needed == 0 {
+        return compatible;
+    }
+    let mut buf = vec![0u16; needed as usize];
+    let written = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), needed) };
+    if written == 0 || written >= needed {
+        return compatible;
+    }
+    PathBuf::from(std::ffi::OsString::from_wide(&buf[..written as usize]))
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_curl_revocation_env(
+    cmd: &mut std::process::Command,
+    script_dir: &Path,
+    effective_path: &str,
+) {
+    let resolved_home = windows_curl_home_path(script_dir);
+    if !resolved_home.to_string_lossy().is_ascii() {
+        return;
+    }
+    let candidates = windows_curlrc_candidates(effective_path);
+    if prepare_windows_curl_home(script_dir, &candidates).is_some() {
+        cmd.env("CURL_HOME", resolved_home);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_git_bash_env(cmd: &mut std::process::Command, effective_path: &str) {
+    if std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").is_some_and(|v| !v.is_empty()) {
+        return;
+    }
+    if let Some(bash_path) = find_git_bash_in_path(effective_path) {
+        cmd.env("CLAUDE_CODE_GIT_BASH_PATH", bash_path);
+    }
 }
 
 /// Windows 静默执行：command_line 是 .bat 内容（chcp 65001 + @echo off + call/wsl 行，CRLF 分隔），
@@ -560,17 +2099,68 @@ fn run_tool_lifecycle_silently(
     let bat_file = script_dir.path().join(format!("{label}.bat"));
     std::fs::write(&bat_file, command_line).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
-    let mut command = windows_lifecycle_command(&bat_file, &effective_path_string());
+    let effective_path = effective_path_string();
+    let mut command = windows_lifecycle_command(&bat_file, &effective_path);
     // npm / 官方安装脚本只认 HTTPS_PROXY 这类变量，不读设置里的全局代理（WSL 里的安装不经这里）。
     crate::services::claude_account::login::apply_global_proxy_env(&mut command);
+    apply_windows_system_proxy_env(&mut command);
+    apply_windows_git_bash_env(&mut command, &effective_path);
+    apply_windows_curl_revocation_env(&mut command, script_dir.path(), &effective_path);
     let output = tool_lifecycle_progress::run_with_progress(command, progress);
 
     finish_lifecycle_output(&output.map_err(|e| format!("启动安装进程失败: {e}"))?)
 }
 
+/// 静默执行一段 PowerShell 脚本：写成带 BOM 的 UTF-16LE `.ps1` 文件后用 `-File` 运行，
+/// 避免大段脚本受 cmd.exe 8191 字符命令行长度限制。脚本文件放在自动清理的临时目录里。
+#[cfg(target_os = "windows")]
+fn run_tool_lifecycle_powershell(
+    script: &str,
+    progress: &ToolLifecycleProgress,
+) -> Result<(), String> {
+    let script_dir = tempfile::Builder::new()
+        .prefix("cc_switch_lifecycle_")
+        .tempdir()
+        .map_err(|e| format!("创建脚本目录失败: {e}"))?;
+    let ps_file = script_dir.path().join("tool_update.ps1");
+    let mut bytes = Vec::with_capacity(2 + script.len() * 2);
+    bytes.extend_from_slice(&[0xFF, 0xFE]);
+    for unit in script.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    std::fs::write(&ps_file, bytes).map_err(|e| format!("写入脚本文件失败: {e}"))?;
+
+    let effective_path = effective_path_string();
+    let powershell = resolve_windows_powershell().ok_or("PowerShell is not available.")?;
+    let mut command = std::process::Command::new(powershell);
+    command
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(windows_shell_compatible_path(&ps_file))
+        .env("PATH", &effective_path)
+        .env("NoDefaultCurrentDirectoryInExePath", "1")
+        .current_dir(script_dir.path())
+        .creation_flags(CREATE_NO_WINDOW);
+    crate::services::claude_account::login::apply_global_proxy_env(&mut command);
+    apply_windows_system_proxy_env(&mut command);
+    apply_windows_curl_revocation_env(&mut command, script_dir.path(), &effective_path);
+    let output = tool_lifecycle_progress::run_with_progress(command, progress);
+
+    finish_lifecycle_output(&output.map_err(|e| format!("启动升级进程失败: {e}"))?)
+}
+
 #[cfg(target_os = "windows")]
 fn windows_lifecycle_command(bat_file: &Path, effective_path: &str) -> std::process::Command {
-    let mut command = std::process::Command::new("cmd");
+    let system_dir = PathBuf::from(
+        std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows")),
+    )
+    .join("System32");
+    let mut command = std::process::Command::new(system_dir.join("cmd.exe"));
     command
         // 用户目录含空格加括号、`&`、`^` 等字符时（%TEMP% 随之带上），`cmd /C "<路径>"`
         // 按 `cmd /?` 的引号规则会剥掉首尾引号，把路径在空格处切开，报
@@ -585,8 +2175,81 @@ fn windows_lifecycle_command(bat_file: &Path, effective_path: &str) -> std::proc
         // MSI 自动重启可能丢失用户 PATH（#8171）。执行与探测共用补全后的 PATH，
         // 让裸 npm 兜底及工具内部启动的 node/npm 都能找到；仅设置子进程环境。
         .env("PATH", effective_path)
+        .env("NoDefaultCurrentDirectoryInExePath", "1")
+        .current_dir(system_dir)
         .creation_flags(CREATE_NO_WINDOW);
     command
+}
+
+fn decode_clixml_error_segments(xml: &str, out: &mut Vec<String>) {
+    let mut rest = xml;
+    while let Some(start) = rest.find("<S S=\"Error\">") {
+        let after_open = &rest[start + "<S S=\"Error\">".len()..];
+        let Some(end) = after_open.find("</S>") else {
+            break;
+        };
+        let segment = after_open[..end]
+            .replace("_x000D__x000A_", "\n")
+            .replace("_x000A_", "\n")
+            .replace("_x000D_", "\n")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&");
+        let trimmed = segment.trim_matches(['\r', '\n']);
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_string());
+        }
+        rest = &after_open[end + "</S>".len()..];
+    }
+}
+
+fn push_non_clixml_lines(plain: &str, out: &mut Vec<String>) {
+    for line in plain.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed == "#< CLIXML" {
+            continue;
+        }
+        out.push(line.trim_end_matches('\r').to_string());
+    }
+}
+
+/// Windows PowerShell 5.1 writes `#< CLIXML` and `<Objs ...>...</Objs>` envelopes to piped
+/// stderr whenever `-EncodedCommand` runs. Native child processes (such as `curl.exe`) and
+/// `[Console]::Error.WriteLine` still write plain text outside those `<Objs>` envelopes.
+/// Strip the CLIXML markers and progress/information/warning envelopes while preserving both
+/// plain-text stderr lines and `<S S="Error">` records; return `Some("")` if stderr contained
+/// only CLIXML noise so `finish_lifecycle_output` can fall back to stdout.
+fn clean_powershell_clixml(raw: &str) -> Option<String> {
+    if !raw.contains("#< CLIXML") {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut rest = raw;
+    while let Some(start) = rest.find("<Objs ") {
+        push_non_clixml_lines(&rest[..start], &mut parts);
+        let xml_rest = &rest[start..];
+        if let Some(end) = xml_rest.find("</Objs>") {
+            let block = &xml_rest[..end + "</Objs>".len()];
+            decode_clixml_error_segments(block, &mut parts);
+            rest = &xml_rest[end + "</Objs>".len()..];
+        } else {
+            decode_clixml_error_segments(xml_rest, &mut parts);
+            rest = "";
+            break;
+        }
+    }
+    push_non_clixml_lines(rest, &mut parts);
+    Some(parts.join("\n").trim().to_string())
+}
+
+fn is_generic_installer_failure(stderr: &str) -> bool {
+    let trimmed = stderr.trim();
+    trimmed.lines().count() == 1
+        && trimmed
+            .to_ascii_lowercase()
+            .starts_with("installation failed")
 }
 
 /// 把子进程退出结果转成 `Result`：成功返回 `Ok`；失败提取 stderr（空则回退 stdout）
@@ -595,12 +2258,19 @@ fn finish_lifecycle_output(output: &std::process::Output) -> Result<(), String> 
     if output.status.success() {
         return Ok(());
     }
-    let stderr = decode_command_output(&output.stderr);
-    let stdout = decode_command_output(&output.stdout);
-    let raw = if stderr.trim().is_empty() {
-        stdout.trim()
+    let stderr = collapse_progress_updates(&decode_command_output(&output.stderr));
+    let stdout = collapse_progress_updates(&decode_command_output(&output.stdout));
+    let cleaned_stderr = clean_powershell_clixml(&stderr);
+    let stderr_text = cleaned_stderr.as_deref().unwrap_or(stderr.as_str()).trim();
+    let stdout_text = stdout.trim();
+    let combined;
+    let raw = if stderr_text.is_empty() {
+        stdout_text
+    } else if is_generic_installer_failure(stderr_text) && !stdout_text.is_empty() {
+        combined = format!("{}\n{stderr_text}", last_lines(stdout_text, 6));
+        combined.as_str()
     } else {
-        stderr.trim()
+        stderr_text
     };
     let detail = npm_bin_collision_detail(raw).unwrap_or_else(|| last_lines(raw, 8));
     Err(if detail.is_empty() {
@@ -655,6 +2325,39 @@ fn last_lines(text: &str, n: usize) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.len().saturating_sub(n);
     lines[start..].join("\n")
+}
+
+/// curl `--progress-bar` 等原地刷新输出用 `\r` 覆盖同一行，但 `last_lines` 只按 `\n`
+/// 分行；失败时整段进度条会被当成一行塞进错误提示。这里把每行收敛到最后一次 `\r`
+/// 之后的内容（保留普通 `\r\n` 行尾语义），原始进度事件已在 `read_lines` 中按 `\r` 上报，
+/// 不受影响。
+fn collapse_progress_updates(text: &str) -> String {
+    text.split('\n')
+        .map(|line| {
+            let line = line.trim_end_matches('\r');
+            line.rsplit('\r').next().unwrap_or(line)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn version_probe_error(detail: &str) -> String {
+    // Node's exception line comes before the stack, so taking the tail often
+    // hides the reason the launcher failed.
+    if let Some(line) = detail.lines().map(str::trim).find(|line| {
+        [
+            "Error:",
+            "TypeError:",
+            "SyntaxError:",
+            "ReferenceError:",
+            "RangeError:",
+        ]
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+    }) {
+        return line.chars().take(400).collect();
+    }
+    last_lines(detail.trim(), 4)
 }
 
 pub(crate) fn decode_command_output(bytes: &[u8]) -> String {
@@ -737,7 +2440,7 @@ fn decode_windows_command_output(bytes: &[u8]) -> String {
 /// `win_quote_path_for_batch`(给锚定路径用)都基于它,避免两份 quoter 各自演化、
 /// 未来对同一路径产生不一致引用形态。镜像 POSIX 侧 `shell_single_quote` 与
 /// `quote_path_if_spaced` 的"重量基础 + 轻量条件包装"两层结构。
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 fn win_double_quote(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\\\""))
 }
@@ -833,47 +2536,246 @@ pub(crate) fn effective_path_string() -> String {
     let process = std::env::var_os("PATH")
         .map(|value| value.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let user = RegKey::predef(HKEY_CURRENT_USER)
+    let user_env = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey("Environment")
-        .and_then(|k| k.get_value::<String, &str>("Path"))
-        .map(|raw| expand_env_chars(&raw))
-        .unwrap_or_default();
-    let machine = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .ok();
+    let machine_env = RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment")
-        .and_then(|k| k.get_value::<String, &str>("Path"))
+        .ok();
+    let user = user_env
+        .as_ref()
+        .and_then(|k| k.get_value::<String, &str>("Path").ok())
         .map(|raw| expand_env_chars(&raw))
         .unwrap_or_default();
-    let fnm = fnm_default_alias_dir_candidates(
-        std::env::var_os("FNM_DIR"),
-        &crate::config::get_home_dir(),
-        dirs::data_dir(),
-    )
-    .into_iter()
-    .filter(|dir| dir.is_dir())
-    .map(|dir| dir.to_string_lossy().into_owned())
-    .collect::<Vec<_>>()
-    .join(";");
-    merge_path_segments_win(&[&process, &user, &machine, &fnm])
+    let machine = machine_env
+        .as_ref()
+        .and_then(|k| k.get_value::<String, &str>("Path").ok())
+        .map(|raw| expand_env_chars(&raw))
+        .unwrap_or_default();
+    let fnm_dir = std::env::var_os("FNM_DIR")
+        .filter(|value| !value.is_empty() && value.to_str().is_none_or(|s| !s.trim().is_empty()))
+        .or_else(|| {
+            user_env
+                .as_ref()
+                .and_then(|k| k.get_value::<String, _>("FNM_DIR").ok())
+                .or_else(|| {
+                    machine_env
+                        .as_ref()
+                        .and_then(|k| k.get_value::<String, _>("FNM_DIR").ok())
+                })
+                .map(|raw| expand_env_chars(&raw))
+                .filter(|value| !value.trim().is_empty())
+                .map(std::ffi::OsString::from)
+        });
+    let home = crate::config::get_home_dir();
+    let rg_enforced = crate::windows_launch_guard::is_redirection_trust_enforced();
+    let fnm = collect_existing_fnm_dirs_with(
+        fnm_default_alias_dir_candidates(fnm_dir, &home, dirs::data_dir()),
+        rg_enforced,
+        |dir| dir.is_dir(),
+    );
+    let merged = merge_path_segments_win(&[&process, &user, &machine, &fnm]);
+    if rg_enforced {
+        expand_reparse_path_segments_win(&merged)
+    } else {
+        merged
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn collect_existing_fnm_dirs_with(
+    candidates: Vec<PathBuf>,
+    rg_enforced: bool,
+    is_dir: impl Fn(&Path) -> bool,
+) -> String {
+    candidates
+        .into_iter()
+        .filter(|dir| {
+            if rg_enforced {
+                resolve_windows_reparse_path(dir)
+                    .as_deref()
+                    .map_or_else(|| is_dir(dir), &is_dir)
+            } else {
+                is_dir(dir)
+            }
+        })
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn normalize_windows_path_segment(raw: &str) -> Option<(String, String)> {
+    let mut s = raw.trim();
+    if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
+        s = s[1..s.len() - 1].trim();
+    }
+    if s.is_empty() {
+        return None;
+    }
+
+    let has_unc_prefix = s.starts_with(r"\\");
+    let rest = if has_unc_prefix {
+        s.trim_start_matches('\\')
+    } else {
+        s
+    };
+    let mut collapsed = String::with_capacity(s.len());
+    if has_unc_prefix {
+        collapsed.push_str(r"\\");
+    }
+    let mut prev_slash = false;
+    for ch in rest.chars() {
+        if ch == '\\' {
+            if !prev_slash {
+                collapsed.push('\\');
+            }
+            prev_slash = true;
+        } else {
+            collapsed.push(ch);
+            prev_slash = false;
+        }
+    }
+
+    let is_drive_root = collapsed.len() == 3
+        && collapsed.as_bytes()[0].is_ascii_alphabetic()
+        && collapsed.as_bytes()[1] == b':'
+        && collapsed.ends_with('\\');
+    let dedup = if is_drive_root || collapsed == r"\\" || collapsed == r"\" {
+        collapsed.as_str()
+    } else {
+        collapsed.trim_end_matches('\\')
+    };
+    let key = dedup.to_ascii_lowercase();
+    Some((collapsed, key))
 }
 
 /// Merge several Windows PATH strings (`;`-separated) in order, keeping only
 /// the first occurrence of each segment (case-insensitive). Process segments
 /// come first to respect runtime overrides, followed by user- and
 /// machine-level registry segments.
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 pub(crate) fn merge_path_segments_win(parts: &[&str]) -> String {
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut merged: Vec<&str> = Vec::new();
+    let mut merged: Vec<String> = Vec::new();
     for part in parts {
         for seg in part.split(';') {
-            let s = seg.trim();
-            if s.is_empty() || !seen.insert(s.to_ascii_lowercase()) {
+            let Some((normalized, key)) = normalize_windows_path_segment(seg) else {
+                continue;
+            };
+            if !seen.insert(key) {
                 continue;
             }
-            merged.push(s);
+            merged.push(normalized);
         }
     }
     merged.join(";")
+}
+
+/// Resolve Windows directory reparse points (NTFS junctions / symlinks) in
+/// each PATH segment and prepend the physical target directory before the
+/// original entry.
+///
+/// Uses component-wise `symlink_metadata` + `read_link` (which opens with
+/// `FILE_FLAG_OPEN_REPARSE_POINT` rather than traversing), so resolution still
+/// succeeds even when the current process is restricted by RedirectionGuard
+/// (`ProcessRedirectionTrustPolicy`, #8891), where `std::fs::canonicalize`
+/// fails with `ERROR_UNTRUSTED_MOUNT_POINT`.
+#[cfg(target_os = "windows")]
+fn expand_reparse_path_segments_win(path_list: &str) -> String {
+    expand_reparse_path_segments_win_with(path_list, resolve_windows_reparse_path)
+}
+
+#[cfg(target_os = "windows")]
+fn expand_reparse_path_segments_win_with(
+    path_list: &str,
+    resolve: impl Fn(&Path) -> Option<PathBuf>,
+) -> String {
+    let mut expanded: Vec<String> = Vec::new();
+    for seg in path_list.split(';') {
+        let Some((s, _)) = normalize_windows_path_segment(seg) else {
+            continue;
+        };
+        if let Some(resolved) = resolve(Path::new(&s)) {
+            let resolved_str = resolved.to_string_lossy().into_owned();
+            if !resolved_str.is_empty() {
+                expanded.push(resolved_str);
+            }
+        }
+        expanded.push(s);
+    }
+    let refs: Vec<&str> = expanded.iter().map(String::as_str).collect();
+    merge_path_segments_win(&refs)
+}
+
+#[cfg(target_os = "windows")]
+fn resolve_windows_reparse_path(path: &Path) -> Option<PathBuf> {
+    use std::os::windows::fs::MetadataExt;
+    use std::path::Component;
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    const MAX_REPARSE_HOPS: usize = 16;
+
+    let mut current = path.to_path_buf();
+    let mut saw_reparse = false;
+
+    for _ in 0..MAX_REPARSE_HOPS {
+        let mut rebuilt = PathBuf::new();
+        let mut redirected = false;
+
+        let mut components = current.components();
+        while let Some(comp) = components.next() {
+            match comp {
+                Component::Prefix(p) => rebuilt.push(p.as_os_str()),
+                Component::RootDir => rebuilt.push(comp.as_os_str()),
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    rebuilt.pop();
+                }
+                Component::Normal(part) => {
+                    rebuilt.push(part);
+                    let Ok(meta) = std::fs::symlink_metadata(&rebuilt) else {
+                        rebuilt.extend(components);
+                        break;
+                    };
+                    if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+                        || meta.file_type().is_symlink()
+                    {
+                        if let Ok(raw_target) = std::fs::read_link(&rebuilt) {
+                            if let Some(target) = normalize_windows_reparse_target(&raw_target) {
+                                if target.is_absolute() {
+                                    rebuilt = target;
+                                } else {
+                                    rebuilt.pop();
+                                    rebuilt.push(target);
+                                }
+                                rebuilt.extend(components);
+                                redirected = true;
+                                saw_reparse = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if redirected {
+            current = rebuilt;
+        } else {
+            return (saw_reparse
+                && !rebuilt
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&path.to_string_lossy()))
+            .then_some(rebuilt);
+        }
+    }
+
+    (saw_reparse
+        && !current
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&path.to_string_lossy()))
+    .then_some(current)
 }
 
 /// Convert a canonicalized Windows path back to the form accepted by shell
@@ -882,16 +2784,42 @@ pub(crate) fn merge_path_segments_win(parts: &[&str]) -> String {
 /// those verbatim paths and reports "The system cannot find the path
 /// specified." Direct Win32 executable launches accept the prefix; batch
 /// scripts do not.
-#[cfg(target_os = "windows")]
-pub(crate) fn windows_shell_compatible_path(path: &Path) -> std::path::PathBuf {
+#[cfg(any(target_os = "windows", test))]
+fn strip_windows_reparse_prefix(path: &Path) -> std::path::PathBuf {
     let raw = path.to_string_lossy();
-    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+    if let Some(unc) = raw
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| raw.strip_prefix(r"\??\UNC\"))
+    {
         std::path::PathBuf::from(format!(r"\\{unc}"))
-    } else if let Some(local) = raw.strip_prefix(r"\\?\") {
-        std::path::PathBuf::from(local)
+    } else if let Some(local) = raw
+        .strip_prefix(r"\\?\")
+        .or_else(|| raw.strip_prefix(r"\??\"))
+    {
+        let bytes = local.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            std::path::PathBuf::from(local)
+        } else {
+            path.to_path_buf()
+        }
     } else {
         path.to_path_buf()
     }
+}
+
+#[cfg(target_os = "windows")]
+fn normalize_windows_reparse_target(raw_target: &Path) -> Option<PathBuf> {
+    let normalized = strip_windows_reparse_prefix(raw_target);
+    let raw = normalized.to_string_lossy();
+    if raw.starts_with(r"\\?\") || raw.starts_with(r"\??\") {
+        return None;
+    }
+    Some(normalized)
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn windows_shell_compatible_path(path: &Path) -> std::path::PathBuf {
+    strip_windows_reparse_prefix(path)
 }
 
 /// 一次"探测工具安装分布"的结果：枚举到的所有安装 + 各项衍生判定。同时服务两条
@@ -906,7 +2834,8 @@ pub struct ToolInstallationReport {
     is_conflict: bool,
     /// 宽阈值：≥2 处。升级确认据此弹窗（升级只动一处，任何多处都该让用户知情）。
     needs_confirmation: bool,
-    /// 锚定后将执行的升级命令（仅展示；真正执行时后端会重新生成，不信任前端回传）。
+    confirmation_token: Option<String>,
+    /// 锚定后将执行的升级命令。执行时重新生成并核对已确认的安装。
     command: String,
     /// 是否成功锚定到某处具体安装。false = 退到裸 fallback 命令（无法确定命令行实际
     /// 命中哪处，或该处无同级 npm）；前端据此给出"默认入口无法确定"的诚实文案。
@@ -915,6 +2844,11 @@ pub struct ToolInstallationReport {
     /// 不会执行升级，此时 `command` 为空；前端跳过该工具并提示用原安装方式升级。
     #[serde(default)]
     unmanaged: bool,
+    // The manifest version for the same default installation shown in Apps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    package_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update_plan: Option<ToolUpdatePlan>,
 }
 
 /// 探测各工具的安装分布：枚举所有安装、标记冲突、生成锚定升级命令。只读、无副作用。
@@ -922,37 +2856,165 @@ pub struct ToolInstallationReport {
 /// 散落多套下游判定。
 pub async fn probe_tool_installations(
     tools: Vec<String>,
+    native_only: Option<bool>,
+    install_method: Option<InstallMethod>,
+    include_latest: Option<bool>,
+) -> Result<Vec<ToolInstallationReport>, String> {
+    tool_installation_reports(
+        tools,
+        false,
+        native_only.unwrap_or(false),
+        install_method,
+        include_latest.unwrap_or(false),
+    )
+    .await
+}
+
+async fn tool_installation_reports(
+    tools: Vec<String>,
+    apps_listing: bool,
+    native_only: bool,
+    install_method: Option<InstallMethod>,
+    pin_updates: bool,
 ) -> Result<Vec<ToolInstallationReport>, String> {
     let requested = normalize_requested_tools(&tools);
     if requested.is_empty() {
         return Err("No supported tools selected".to_string());
     }
-    tokio::task::spawn_blocking(move || {
-        requested
-            .into_iter()
+    let mut reports: Vec<ToolInstallationReport> = tokio::task::spawn_blocking(move || {
+        if install_method.is_some() || apps_listing {
+            refresh_manager_bins(
+                if matches!(
+                    install_method,
+                    Some(InstallMethod::Curl | InstallMethod::Powershell)
+                ) && requested.contains(&"openclaw")
+                {
+                    Some(InstallMethod::Npm)
+                } else {
+                    install_method
+                },
+            );
+        }
+        let tools = requested.into_iter();
+        // The Apps row already has a signed desktop installation.
+        // Independent CLI probes remain available via explicit diagnostics.
+        #[cfg(target_os = "macos")]
+        let tools = tools.filter(|&tool| {
+            !(apps_listing
+                && tool == "codex"
+                && crate::codex_config::codex_macos_official_installation().is_some())
+        });
+        #[cfg(not(target_os = "macos"))]
+        let _ = apps_listing;
+        #[cfg(not(target_os = "windows"))]
+        let _ = native_only;
+
+        tools
             .map(|tool| {
-                let installs = enumerate_tool_installations(tool);
-                let (update, needs_confirmation) = plan_command_for(tool, &installs);
-                let (command, anchored, unmanaged) = match update {
-                    UpdateCommand::Anchored(command) => (command, true, false),
-                    UpdateCommand::Static(command) => (command, false, false),
-                    UpdateCommand::Unmanaged => (String::new(), false, true),
+                // WSL lifecycle actions resolve inside the configured distro. Windows
+                // paths cannot describe that installation or confirm its update plan.
+                #[cfg(target_os = "windows")]
+                let uses_wsl = !native_only && wsl_distro_for_tool(tool).is_some();
+                #[cfg(not(target_os = "windows"))]
+                let uses_wsl = false;
+                let installs = if uses_wsl {
+                    Vec::new()
+                } else {
+                    enumerate_tool_installations(tool)?
+                };
+                let package_version = default_install(&installs)
+                    .filter(|install| !install.runnable)
+                    .and_then(|install| {
+                        global_node_package_version(tool, Path::new(&install.path), &install.real)
+                    });
+                let update_plan = default_install(&installs)
+                    .and_then(|install| plan_selected_tool_update(tool, install));
+                let (update, needs_confirmation) = if uses_wsl {
+                    (UpdateCommand::Static(String::new()), false)
+                } else {
+                    plan_command_for(tool, &installs)
+                };
+                let (command, anchored, unmanaged) = if let Some(plan) = update_plan.as_ref() {
+                    (plan.command.clone(), true, false)
+                } else {
+                    match update {
+                        UpdateCommand::Anchored(command) => (command, true, false),
+                        UpdateCommand::Static(command) => (command, false, false),
+                        UpdateCommand::Unmanaged => (String::new(), false, true),
+                    }
                 };
                 let is_conflict = is_conflicting(&installs);
-                ToolInstallationReport {
+                Ok(ToolInstallationReport {
                     tool: tool.to_string(),
+                    confirmation_token: (!unmanaged
+                        && (needs_confirmation
+                            || (!apps_listing
+                                && !uses_wsl
+                                && default_install(&installs).is_some())))
+                    .then(|| update_confirmation_token(tool, &command, &installs)),
                     installs,
                     is_conflict,
                     needs_confirmation,
                     command,
                     anchored,
                     unmanaged,
-                }
+                    package_version,
+                    update_plan,
+                })
             })
-            .collect()
+            // The Apps page also loads per-tool overviews with partial paths and errors.
+            // Keep other tools' details, but fail closed for explicit action previews.
+            .filter(|report| !apps_listing || report.is_ok())
+            .collect::<Result<Vec<_>, String>>()
     })
     .await
-    .map_err(|e| format!("probe task join error: {e}"))
+    .map_err(|e| format!("probe task join error: {e}"))??;
+    if pin_updates {
+        let client = crate::proxy::http_client::get();
+        for report in &mut reports {
+            let Some(plan) = report
+                .update_plan
+                .as_ref()
+                .filter(|p| is_node_package_manager_source(&p.source))
+            else {
+                continue;
+            };
+            let Some(install) = report
+                .installs
+                .iter()
+                .find(|i| i.path == plan.path && i.runnable)
+            else {
+                continue;
+            };
+            let latest = latest_version_for_installation(
+                &client,
+                &report.tool,
+                Path::new(&install.path),
+                &install.real,
+                install.version.as_deref(),
+            )
+            .await;
+            report.update_plan = latest
+                .as_deref()
+                .filter(|v| !tool_version::version_is_prerelease(v))
+                .and_then(|target| {
+                    plan_selected_tool_update_for_version(&report.tool, install, Some(target))
+                });
+            if let Some(plan) = &report.update_plan {
+                report.command = plan.command.clone();
+                report.confirmation_token = Some(update_confirmation_token(
+                    &report.tool,
+                    &report.command,
+                    &report.installs,
+                ));
+            } else {
+                report.command.clear();
+                report.unmanaged = true;
+                report.confirmation_token = None;
+            }
+        }
+    }
+    Ok(reports)
 }
 
 /// 「应用」页的安装概览：每个工具装在哪几处、来源和命令行默认那处。只定位、不跑命令，
@@ -961,9 +3023,13 @@ pub async fn probe_tool_installations(
 pub struct ToolInstallationOverview {
     tool: String,
     installs: Vec<ToolInstallLocation>,
+    #[cfg(target_os = "macos")]
+    desktop_installed: bool,
     /// 这个工具跑在 WSL 里：本机清单说明不了 WSL 里装没装，前端等版本探测再分组。
     #[serde(default)]
     is_wsl: bool,
+    /// 扫描不完整（例如路径访问被拒绝）：空清单不能作为未安装的证据。
+    error: Option<String>,
 }
 
 /// 「应用」页展示路径、来源和多处安装。和升级前的预检是同一份定位，但不对每处安装跑
@@ -974,10 +3040,17 @@ pub async fn list_tool_installations(
 ) -> Result<Vec<ToolInstallationOverview>, String> {
     let requested = normalize_requested_tools(&tools);
     let tasks = requested.into_iter().map(|tool| {
-        tokio::task::spawn_blocking(move || ToolInstallationOverview {
-            tool: tool.to_owned(),
-            installs: list_tool_install_locations(tool),
-            is_wsl: tool_runs_in_wsl(tool),
+        tokio::task::spawn_blocking(move || {
+            let (installs, error) = list_tool_install_locations(tool);
+            ToolInstallationOverview {
+                tool: tool.to_owned(),
+                installs,
+                #[cfg(target_os = "macos")]
+                desktop_installed: tool == "codex"
+                    && crate::codex_config::codex_macos_official_installation().is_some(),
+                is_wsl: tool_runs_in_wsl(tool),
+                error,
+            }
         })
     });
     futures::future::join_all(tasks)
@@ -985,6 +3058,227 @@ pub async fn list_tool_installations(
         .into_iter()
         .map(|result| result.map_err(|e| format!("installation listing task join error: {e}")))
         .collect()
+}
+
+pub async fn get_tool_installation_reports(
+    tools: Vec<String>,
+) -> Result<Vec<ToolInstallationReport>, String> {
+    tool_installation_reports(tools, true, false, None, false).await
+}
+
+fn tool_uses_cli_preference(tool: &str) -> bool {
+    matches!(
+        tool,
+        "claude"
+            | "codex"
+            | "grok"
+            | "opencode"
+            | "openclaw"
+            | "pi"
+            | "mcode"
+            | "agy"
+            | "qoder"
+            | "qodercn"
+    )
+}
+
+fn supports_cli_preference(tool: &str) -> bool {
+    let supported = tool_uses_cli_preference(tool);
+    #[cfg(target_os = "windows")]
+    return supported && wsl_distro_for_tool(tool).is_none();
+    #[cfg(not(target_os = "windows"))]
+    supported
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum CliSelection {
+    Automatic,
+    Explicit,
+    Bundled,
+    Unavailable,
+    Disabled,
+    Ambiguous,
+    Unknown,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct PreferredToolInstallation {
+    supported: bool,
+    bundled_available: bool,
+    path: Option<String>,
+    disabled_paths: Vec<String>,
+    disabled_real_paths: Vec<PathBuf>,
+    selected_path: Option<String>,
+    selected_real_path: Option<String>,
+    selection: CliSelection,
+}
+
+fn preferred_tool_installation(tool: &str) -> PreferredToolInstallation {
+    let (path, disabled_paths) = crate::settings::cli_installation_policy(tool);
+    let supported = supports_cli_preference(tool);
+    let bundled = supported.then(|| verified_bundled_cli(tool)).flatten();
+    let bundled_available = bundled.is_some();
+    // Explicit bundle preference is macOS-only; runtime fallback also exists on Windows and Linux.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let runtime_bundle = supported.then(|| runtime_bundled_cli(tool)).flatten();
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let runtime_bundle = bundled.clone();
+    let bundled_real = runtime_bundle
+        .as_ref()
+        .and_then(|path| path.canonicalize().ok());
+    let (selected_path, mut selection) = if supported {
+        let deadline = CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT));
+        match resolve_cli_installation(
+            tool,
+            deadline,
+            path.as_deref(),
+            &disabled_paths,
+            || runtime_bundle,
+            |path| cli_installation_is_runnable(path, deadline),
+        ) {
+            Ok((selected, selection)) => (Some(selected), selection),
+            Err(CliLookupError::Missing | CliLookupError::Unrunnable) => {
+                (None, CliSelection::Unavailable)
+            }
+            Err(CliLookupError::Disabled) => (None, CliSelection::Disabled),
+            Err(CliLookupError::Ambiguous) => (None, CliSelection::Ambiguous),
+            Err(CliLookupError::Probe(_)) => (None, CliSelection::Unknown),
+        }
+    } else {
+        (None, CliSelection::Unknown)
+    };
+    let selected_real = selected_path
+        .as_ref()
+        .and_then(|path| path.canonicalize().ok());
+    if matches!(selection, CliSelection::Automatic)
+        && bundled_real.is_some()
+        && bundled_real == selected_real
+    {
+        selection = CliSelection::Bundled;
+    }
+    let selected_real_path = selected_real.map(|path| path.to_string_lossy().into_owned());
+    let disabled_real_paths = disabled_paths
+        .iter()
+        .map(Path::new)
+        .filter(|path| path.is_absolute())
+        .filter_map(|path| path.canonicalize().ok())
+        .collect();
+    let selected_path = selected_path.map(|path| path.to_string_lossy().into_owned());
+    PreferredToolInstallation {
+        supported,
+        bundled_available,
+        path,
+        disabled_paths,
+        disabled_real_paths,
+        selected_path,
+        selected_real_path,
+        selection,
+    }
+}
+
+pub async fn get_preferred_tool_installation(
+    tool: String,
+) -> Result<PreferredToolInstallation, String> {
+    tokio::task::spawn_blocking(move || preferred_tool_installation(&tool))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+pub async fn set_preferred_tool_installation(
+    tool: String,
+    path: Option<String>,
+    enabled: Option<bool>,
+) -> Result<PreferredToolInstallation, String> {
+    if known_tool(&tool).is_none() {
+        return Err("Unsupported tool".into());
+    }
+    if enabled.is_some() && path.is_none() {
+        return Err("Select an installation to change its status.".into());
+    }
+    tokio::task::spawn_blocking(move || {
+        if let Some(path) = &path {
+            if !supports_cli_preference(&tool) {
+                return Err("This environment does not support a CLI preference.".into());
+            }
+            let available = if path == BUNDLED_CLI_PREFERENCE {
+                enabled.is_none() && verified_bundled_cli(&tool).is_some()
+            } else {
+                is_discovered_tool_launcher(&tool, Path::new(path))
+                    && (enabled.is_some()
+                        || enumerate_tool_installations(&tool)?
+                            .iter()
+                            .any(|entry| entry.path == *path && entry.runnable))
+            };
+            if !available {
+                return Err("The selected CLI is no longer available.".into());
+            }
+        }
+        crate::settings::set_cli_installation_policy(tool.clone(), path, enabled)
+            .map_err(|error| error.to_string())?;
+        Ok(preferred_tool_installation(&tool))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Signed official desktop apps own their updates; installation is independent of configuration.
+#[derive(serde::Serialize)]
+pub struct OfficialDesktopInstallation {
+    path: PathBuf,
+    version: Option<String>,
+}
+
+async fn official_desktop_installation(
+    name: &'static str,
+    identifier: &'static str,
+    team: &'static str,
+) -> Option<OfficialDesktopInstallation> {
+    #[cfg(target_os = "macos")]
+    {
+        tokio::task::spawn_blocking(move || {
+            let paths = std::iter::once(PathBuf::from("/Applications").join(name))
+                .chain(dirs::home_dir().map(|home| home.join("Applications").join(name)));
+            let path = paths.filter(|path| path.is_dir()).find(|path| {
+                crate::config::macos_has_developer_signature(path, identifier, team)
+            })?;
+            let version = plist::Value::from_file(path.join("Contents/Info.plist"))
+                .ok()
+                .and_then(|info| {
+                    info.as_dictionary()?
+                        .get("CFBundleShortVersionString")?
+                        .as_string()
+                        .map(str::to_owned)
+                });
+            Some(OfficialDesktopInstallation { path, version })
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (name, identifier, team);
+        None
+    }
+}
+
+pub async fn get_official_claude_desktop_installation() -> Option<OfficialDesktopInstallation> {
+    official_desktop_installation("Claude.app", "com.anthropic.claudefordesktop", "Q6L2SF6YDW")
+        .await
+}
+
+pub async fn get_official_workbuddy_installation(
+    edition: crate::workbuddy_config::WorkBuddyEdition,
+) -> Option<OfficialDesktopInstallation> {
+    for name in edition.mac_app_bundle_names() {
+        if let Some(installation) =
+            official_desktop_installation(name, edition.mac_bundle_id(), "FN2V63AD2J").await
+        {
+            return Some(installation);
+        }
+    }
+    None
 }
 
 /// 这个工具的配置目录是不是指向 WSL（只有 Windows 上会是）。

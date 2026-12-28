@@ -45,6 +45,7 @@ export function AgyConfigEditor({
         </p>
       )}
       <JsonEditor
+        id="agyConfigJson"
         readOnly={readOnly}
         value={value}
         onChange={onChange}
