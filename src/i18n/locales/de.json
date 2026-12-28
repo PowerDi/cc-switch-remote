@@ -4386,7 +4386,7 @@
   "backgroundTask": {
     "updateCheckFailed": {
       "title": "Suche nach CC Switch-Updates fehlgeschlagen",
-      "description": "Beim Start fragt CC Switch dl.ccswitch.io (ersatzweise github.com) nach einer neuen Version, diesmal ohne Erfolg: {{detail}}. Alles andere funktioniert weiter; blockiert dein Netzwerk oder deine Firewall die Anfrage, kannst du das ignorieren."
+      "description": "Beim Start sucht CC Switch Remote auf GitHub nach einer neuen Version, diesmal ohne Erfolg: {{detail}}. Alles andere funktioniert weiter; blockiert dein Netzwerk oder deine Firewall die Anfrage, kannst du das ignorieren."
     },
     "modelsDevSyncFailed": {
       "title": "Modellpreise konnten nicht synchronisiert werden",

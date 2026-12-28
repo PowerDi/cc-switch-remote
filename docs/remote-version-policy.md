@@ -43,7 +43,7 @@ SemVer 的 `-remote.N` 是 prerelease 语法，但 fork GitHub release 使用 `p
 <!-- contract-reviewed -->
 <!-- real-install-not-performed -->
 
-这是源码、配置、定向测试及下述 Linux x64 实际构建/原生查询证据的 **contract-reviewed**，不是“已实机安装 verified”。`manualClientMigration=manual-migration-approved`、`futureUpdaterContract=contract-reviewed`、`installerContract=contract-reviewed`；当前 v4.0.63 合并候选 `releaseReady=false`；不得发布，但 `realInstallValidation=not-performed` 保持不变。最终仅发布 Windows/Linux；原 tag 同源的三个桌面平台已成功构建，发布汇总仍核对三份 updater 签名、摘要与发布链。macOS 已从当前及后续发行范围移除。`current.status=unreleased` 只表示准备时 release 尚未发布；ready 候选的 UI 不会因此永久显示“未发布”。将来实际完成安装验证时允许改为 `verified-with-evidence`，但必须提供当前 tag/应用版本对应的证据文档与验证标记；本次没有安装、启动应用或迁移用户数据库。
+这是源码、配置、定向测试和历史构建证据的 **contract-reviewed**，不是“已实机安装 verified”。`manualClientMigration=manual-migration-approved`、`futureUpdaterContract=contract-reviewed`、`installerContract=contract-reviewed`、`realInstallValidation=not-performed`。Windows 和 Linux 的正式发布仍需完成本版构建、签名与发布链核验；下文 v4.0.21 的构建证据不能替代本版核验。macOS 已从当前及后续发行范围移除。`current.status=unreleased` 只表示准备时 release 尚未发布；ready 候选的 UI 不会因此永久显示“未发布”。将来实际完成安装验证时允许改为 `verified-with-evidence`，但必须提供当前 tag/应用版本对应的证据文档与验证标记；本次没有安装、启动应用或迁移用户数据库。
 
 ### 已安装数据与恢复路径逐项核对
 
@@ -94,6 +94,11 @@ SemVer 的 `-remote.N` 是 prerelease 语法，但 fork GitHub release 使用 `p
 - 检查了旧版 r2 的关于页、数据库恢复页与手动发布页。恢复命令只要求 AppHandle，数据库不可用时跳过依赖 AppState 的代理读取。新版安装后调用重启流程。发布流水线以同一标签构建三个平台，上传前验证 latest.json 和签名。
 - 数据库版本 23 升至 31，回退必须恢复旧备份。开发版默认目录 .cc-switch-remote-dev、路径设置 app_paths.dev.json，正式版目录 .cc-switch-remote、路径设置 app_paths.json。本次核查覆盖源码、配置和隔离测试，未操作已安装客户端或真实服务器。实际安装验证仍为 not-performed。
 
-## v4.0.63 合并候选
+## remote-v4.0.63-r1 发布核对
 
-本次合并候选固定上游正式标签 `v4.0.63`，commit `8bd49eb5993e3e291353d111dc171e35b515ff4c`，派生版本为 `4.0.63-remote.1`，候选 tag 为 `remote-v4.0.63-r1`。它继承已发布的 `remote-v4.0.52-r1` 身份记录；在定向验证、远程边界和真实安装路径完成前，`releaseReady` 保持 `false`，不得打标签或发布。
+- 本轮采用官方正式标签 `v4.0.63`（`8bd49eb5993e3e291353d111dc171e35b515ff4c`）。新基线从 Remote r1 起算，安装版本 `4.0.63-remote.1` 高于 `4.0.52-remote.1`，上一正式版已归档。旧编号 4.1.0 仍需手动重装。
+- 相比 `remote-v4.0.52-r1`，保留 CC Switch Remote、`com.ccswitch.remote`、双深链、PowerDi 仓库、更新地址、公钥 ID `E490AF071AC1237F`、Helper 下载地址和工作流触发范围。托盘官网入口改用 Cargo 的 fork 仓库地址，更新失败提示不再声称使用上游下载域名。README 和发布工作流保持不变。
+- WiX 数字版由 4.0.52 升至 4.0.63，继续用原 per-user 模板和升级标识。包发布者改为 CC Switch Remote；安装路径读写沿用旧版 `Software\ccswitch\CC Switch Remote`，不跟随发布者变化。核对到旧版 Windows 安装登记版本 4.0.52、发布者 ccswitch。Linux 仍按原规则校验 deb/rpm 原生版本，Windows MSI 和两种架构的 AppImage 需分别有更新签名。
+- 上一正式版和本版数据库 schema 均为 31。正式版 `.cc-switch-remote` / `app_paths.json` 与开发版 `.cc-switch-remote-dev` / `app_paths.dev.json` 隔离。检查了当前安装的路径覆盖设置，未发现指向开发目录；没有对用户数据库执行开发启动或迁移。
+- 核查旧版「关于」更新、数据库恢复页检查和安装命令、手动打开 fork 发布页的路径。恢复命令通过 AppHandle 获取可选状态，未初始化数据库时可跳过代理配置；Windows 由安装器接手，Linux 安装成功后请求重启。定向回归覆盖关于页、恢复模式无 AppState、开发目录隔离、远端表单与 Helper 适配。实机覆盖安装和真实远端升级仍为未执行。
+- 手动 Release 只构建；正式推送 `main` 会触发 CI、Helper 发布及说明同步（仅修改已有 Release）。只有推送新 `remote-v4.0.63-r1` tag 才会创建正式桌面 Release 并更新 latest。打标签前须检查同一源码的候选产物、签名及 `latest.json`，发布后再次核验线上资产。

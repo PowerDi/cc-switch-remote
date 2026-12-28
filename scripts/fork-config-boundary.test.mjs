@@ -267,7 +267,11 @@ test("every runtime release link, updater endpoint and repository URL is this fo
     read(".github/FUNDING.yml"),
   ];
   for (const source of runtimeSources) {
-    assert.doesNotMatch(source, /xiaoY233/);
+    assert.doesNotMatch(source, /xiaoY233|https:\/\/(?:dl\.)?ccswitch\.io\b/);
+  }
+  assert.ok(read("src-tauri/src/tray.rs").includes('env!("CARGO_PKG_REPOSITORY")'));
+  for (const locale of ["de", "en", "ja", "ko", "ru", "tr", "zh", "zh-TW"]) {
+    assert.doesNotMatch(read(`src/i18n/locales/${locale}.json`), /dl\.ccswitch\.io/);
   }
   assert.equal(
     `https://github.com/${readReleaseMetadata().repository}/releases`,

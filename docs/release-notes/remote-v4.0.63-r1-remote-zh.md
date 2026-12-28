@@ -1,28 +1,23 @@
-# CC Switch Remote 4.0.63 Remote r1（合并候选）
+# CC Switch Remote 4.0.63 · Remote r1
 
-> 当前为合并候选，尚未发布；`releaseReady` 保持 `false`。
+发布标签：`remote-v4.0.63-r1`，安装版本：`4.0.63-remote.1`。本版从 `remote-v4.0.52-r1` 升级到上游正式版 `v4.0.63`。
 
-## 变更概览
+## 主要变化
 
-- 以官方 `v4.0.63`（`8bd49eb5993e3e291353d111dc171e35b515ff4c`）为正式基线合并。
-- 保留 CC Switch Remote 的品牌、Tauri 标识、更新地址、公钥、远程 Helper、数据目录隔离与 Linux/Windows 发布配置。
-- 合并上游工具环境、模型定价、用量、Codex/Claude 配置和表单校验更新。
-- Skills 页面接入上游的缺失文件记录清理和所选 Skills 按需检查更新；远端通过 `skills-missing` / `skills-selected-update` Helper 能力启用，旧 Helper 隐藏相关入口。
-- 远端九款配置型应用仍只开放 `provider-config-v4` 能力；不因此开放官方账号登录、路由接管或桌面程序操作。
-- 供应商表单会标出必填项并定位到首个错误。远端编辑保留已存密钥，Pi / OMP 依据所选主机的启用状态锁定标识。已绑定的 Codex 官方卡不再提供改绑入口。
-- 授权中心遵循分区排序与隐藏设置；远端供应商变更不会触发本机桌面程序重启提示。
-- 远程 provider、MCP、Skills、定价和设置读写继续按选定主机与连接代次隔离。
+- 供应商表单会同时标出必填项和格式错误，并定位到第一个问题。远端编辑可留空以保留服务器上已有的密钥。Pi 和 Oh My Pi 会按所选主机的实际启用状态锁定供应商标识。
+- 本机工具更新支持按安装来源检查和预览。远端安装和更新仍由所选主机的 Helper 执行，不会调用本机卸载或重启操作。
+- Skills 支持清理主副本已丢失的记录，并可只检查所选 Skills 是否有更新。旧版 Helper 不显示未支持的操作。
+- 授权中心按设置显示和排序。已绑定的 Codex 官方卡不再允许直接改绑。九款仅配置型应用仍只支持远端自定义供应商配置，不额外开放登录、路由接管或桌面操作。
+- 更新模型计价、用量统计和上游流式设置。托盘主页和更新提示指向 CC Switch Remote 的 GitHub 仓库。
 
-## 验证状态
+## 如何升级
 
-- Helper `cargo check`：通过。
-- Desktop `cargo check`：通过。
-- CLI 定向 Rust 测试：56 项通过，含隔离目录中的 Skills 新命令验证。另有恢复模式更新命令及开发目录隔离测试通过。
-- `pnpm typecheck`：通过。
-- Vitest 定向回归：应用页、工具管理、Skills、供应商表单、授权中心、侧栏状态、更新与远程边界相关用例通过；未运行全量套件。
-- 实机安装、旧版本升级和正式发布链验证：尚未执行。
+1. 请先分别备份本机和各远程主机上的配置、数据库及便携版数据。与 `remote-v4.0.52-r1` 相比，数据库版本仍为 31。请勿用官方 CC Switch 的数据目录覆盖 Remote 数据。
+2. 已安装 `remote-v4.0.52-r1` 的用户可从「设置 → 关于」检查更新。若启动时进入数据库恢复页，可从恢复页检查更新，或访问 [Remote 发布页](https://github.com/PowerDi/cc-switch-remote/releases) 手动下载安装。
+3. 使用远端功能时，请分别更新 Linux 主机上的 Helper 并重新连接。新 Skills 操作需要 `skills-missing` 和 `skills-selected-update` 能力。
 
 <!-- manual-client-reinstall -->
-<!-- manual-migration-approved -->
-<!-- contract-reviewed -->
-<!-- real-install-not-performed -->
+
+仍在旧版本序列（包括 `4.1.0`）的用户需要手动重装一次。旧版可能不把 `4.0.63-remote.1` 识别为更高版本。请先备份并退出旧客户端，再从本仓库下载对应平台的软件包。Linux 包管理器可能需要显式允许版本降低。
+
+桌面包面向 Windows x64 和 Linux x86_64、ARM64，Helper 面向 Linux x86_64、ARM64。升级路径已做源码、配置和隔离测试核查，未在已安装客户端上执行覆盖安装，也未对真实 SSH 主机执行升级。
