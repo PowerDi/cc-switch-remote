@@ -48,7 +48,10 @@ import { Notice } from "@/components/ui/notice";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ProviderList } from "@/components/providers/ProviderList";
 import { CodexStaleClientsNotice } from "@/components/providers/CodexStaleClientsNotice";
-import { readDismissedCodexStaleRevision } from "@/components/providers/mode/codexStaleDismiss";
+import {
+  dismissCodexStaleRevision,
+  readDismissedCodexStaleRevision,
+} from "@/components/providers/mode/codexStaleDismiss";
 import {
   blockedFromRouting,
   queueMoveSortUpdates,
@@ -194,8 +197,12 @@ export function SwitchModePanel({
   const [confirmFailover, setConfirmFailover] = useState(false);
   // 关掉的是哪一代（staleRevision）。面板按应用卸载，所以记在组件外面。
   // 只切换应用、目录和登录都没换代，保持关闭。切走再切回会换代，重新显示。
-  const [staleDismissed, setStaleDismissed] = useState<string | null>(
-    readDismissedCodexStaleRevision,
+  const [staleDismissed, setStaleDismissed] = useState<string | null>(() =>
+    readDismissedCodexStaleRevision(targetKey),
+  );
+  useEffect(
+    () => setStaleDismissed(readDismissedCodexStaleRevision(targetKey)),
+    [targetKey],
   );
   const staleRevision = stack?.staleRevision ?? "";
 
@@ -572,7 +579,10 @@ export function SwitchModePanel({
         key="stale"
         staleClients={stack.staleClients}
         target={target}
-        onDismiss={() => setStaleDismissed(staleRevision)}
+        onDismiss={() => {
+          dismissCodexStaleRevision(staleRevision, targetKey);
+          setStaleDismissed(staleRevision);
+        }}
       />,
     );
   }
@@ -750,7 +760,8 @@ export function SwitchModePanel({
         onOpenStackSettings={
           // Claude Code 的档位绑定可以在进入聚合之前先设好
           view === "stack" &&
-          (app === "claude" || (app === "codex" && active === "stack"))
+          ((app === "claude" && target.type === "local") ||
+            (app === "codex" && active === "stack"))
             ? () => setStackSettingsOpen(true)
             : undefined
         }
@@ -844,7 +855,7 @@ export function SwitchModePanel({
         />
       )}
 
-      {app === "claude" && (
+      {app === "claude" && target.type === "local" && (
         <ClaudeStackSettingsSheet
           open={stackSettingsOpen}
           onOpenChange={setStackSettingsOpen}

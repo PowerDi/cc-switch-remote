@@ -839,7 +839,7 @@ describe("Live resetCreditsLine and tierBreakdown updates", () => {
   it("updates CodexOauthAccountQuota resetCreditsLine live in Auth Center", () => {
     const queryClient = createTestQueryClient();
     queryClient.setQueryData(
-      ["codex_oauth", "quota", "acct-1"],
+      ["codex_oauth", "quota", "local", "acct-1"],
       makeQuota(baseTiers, {
         tool: "codex_oauth",
         resetCredits: {

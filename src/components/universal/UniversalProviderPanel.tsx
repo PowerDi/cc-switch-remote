@@ -68,7 +68,18 @@ export function UniversalProviderPanel({
 
         // 新建模式下自动同步到各应用
         if (!editingProvider) {
-          await universalProvidersApi.sync(provider.id, target);
+          try {
+            await universalProvidersApi.sync(provider.id, target);
+          } catch (error) {
+            console.error("Added universal provider but sync failed:", error);
+            toast.warning(
+              t("universalProvider.addedButSyncFailed", {
+                defaultValue: "统一供应商已添加，但同步失败",
+              }),
+            );
+            loadProviders();
+            return;
+          }
         }
 
         toast.success(
@@ -98,6 +109,16 @@ export function UniversalProviderPanel({
     async (provider: UniversalProvider) => {
       try {
         await universalProvidersApi.upsert(provider, target);
+      } catch (error) {
+        console.error("Failed to save universal provider:", error);
+        toast.error(
+          t("universalProvider.saveError", {
+            defaultValue: "保存统一供应商失败",
+          }),
+        );
+        return;
+      }
+      try {
         await universalProvidersApi.sync(provider.id, target);
         toast.success(
           t("universalProvider.savedAndSynced", {
@@ -184,6 +205,16 @@ export function UniversalProviderPanel({
       };
       try {
         await universalProvidersApi.upsert(duplicated, target);
+      } catch (error) {
+        console.error("Failed to duplicate universal provider:", error);
+        toast.error(
+          t("universalProvider.duplicateError", {
+            defaultValue: "复制统一供应商失败",
+          }),
+        );
+        return;
+      }
+      try {
         await universalProvidersApi.sync(duplicated.id, target);
         toast.success(
           t("universalProvider.duplicatedAndSynced", {

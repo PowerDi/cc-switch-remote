@@ -40,7 +40,9 @@ describe("sponsor presets in ZCode and CodeBuddy", () => {
     const sponsors = workbuddyProviderPresets.filter(
       (preset) => preset.isPartner && !own.has(preset.name),
     );
-    expect(sponsors.length).toBeGreaterThan(40);
+    // Remote removes promotion flags from selected vendors. Pin the expected
+    // derived set size for this baseline, then check every endpoint and model.
+    expect(sponsors).toHaveLength(40);
     for (const { name, apiKeyUrl, settingsConfig } of sponsors) {
       const zcode = zcodeProviderPresets.find((p) => p.name === name)!;
       expect(zcode.apiKeyUrl).toBe(apiKeyUrl);

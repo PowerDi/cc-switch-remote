@@ -11,6 +11,7 @@ import {
 } from "@/hooks/useTargetConnectionEpoch";
 import { useMemo, useState, useEffect } from "react";
 import { GripVertical, ChevronDown, ChevronUp } from "lucide-react";
+import { QuotaTargetContext } from "@/components/quota/useQuotaPaceDisplay";
 import { useTranslation } from "react-i18next";
 import type { QueryKey } from "@tanstack/react-query";
 import type {
@@ -226,7 +227,15 @@ const extractApiUrl = (provider: Provider, fallbackText: string) => {
   return extractProviderBaseUrl(provider.settingsConfig) ?? fallbackText;
 };
 
-export function ProviderCard({
+export function ProviderCard(props: ProviderCardProps) {
+  return (
+    <QuotaTargetContext.Provider value={props.target}>
+      <ProviderCardContent {...props} />
+    </QuotaTargetContext.Provider>
+  );
+}
+
+function ProviderCardContent({
   target = LOCAL_MANAGEMENT_TARGET,
   isInConfig = true,
   provider,
@@ -619,16 +628,6 @@ export function ProviderCard({
             />
           ) : appId === "workbuddy" && isWorkBuddyOfficial(provider) ? (
             <WorkBuddyOfficialAccountLine provider={provider} />
-          ) : codexOfficialIdentity === "native_login" ? (
-            <div className="mt-0.5 flex min-w-0 items-center gap-2 text-caption text-fg-2">
-              <span className="min-w-0 truncate" title={manualNote}>
-                {manualNote ??
-                  t("codex.followCodexLoginDescription", {
-                    defaultValue: "账号会随 Codex CLI 当前登录变化",
-                  })}
-              </span>
-              {planSuffix()}
-            </div>
           ) : isCodexOauth && canReadManagedAccounts ? (
             <CodexOauthAccountLine
               target={target}

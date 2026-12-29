@@ -7,6 +7,7 @@ import {
   filterPricingByPrefix,
 } from "@/components/usage/PricingConfigPanel";
 import type { ModelPricing } from "@/types/usage";
+import type { ManagementTarget } from "@/lib/api/remote";
 
 // t 必须是稳定引用：useBillingSources 的 effect 依赖 [t]，每次渲染换新函数会无限重跑。
 const i18nMock = vi.hoisted(() => ({
@@ -46,7 +47,9 @@ const syncConfig = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/query/usage", () => ({
   useModelPricing: () => ({ data: ROWS, isLoading: false, error: null }),
-  usePricingSyncConfig: () => ({ data: syncConfig() }),
+  usePricingSyncConfig: (target: ManagementTarget) => ({
+    data: syncConfig(target),
+  }),
   useDeleteModelPricing: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
@@ -62,8 +65,19 @@ vi.mock("@/components/usage/ModelsDevAutoSyncPanel", () => ({
 }));
 
 vi.mock("@/components/usage/ModelsDevPickerDialog", () => ({
-  ModelsDevPickerDialog: ({ source }: { source: string }) => (
-    <div data-testid="pricing-picker">{source}</div>
+  ModelsDevPickerDialog: ({
+    source,
+    target,
+  }: {
+    source: string;
+    target: ManagementTarget;
+  }) => (
+    <div
+      data-testid="pricing-picker"
+      data-host={target?.type === "remote" ? target.profile.id : "local"}
+    >
+      {source}
+    </div>
   ),
 }));
 
@@ -71,11 +85,16 @@ vi.mock("@/components/usage/PricingEditModal", () => ({
   PricingEditModal: ({
     model,
     isNew,
+    target,
   }: {
     model: ModelPricing;
     isNew?: boolean;
+    target: ManagementTarget;
   }) => (
-    <div data-testid="pricing-edit-modal">
+    <div
+      data-testid="pricing-edit-modal"
+      data-host={target?.type === "remote" ? target.profile.id : "local"}
+    >
       {isNew ? "new" : "edit"}:{model.modelId}
     </div>
   ),
@@ -125,6 +144,46 @@ describe("filterPricingByPrefix", () => {
       "gpt-5-mini",
     ]);
   });
+});
+
+it("keeps pricing source, manual import and editor on the selected host", async () => {
+  const target: ManagementTarget = {
+    type: "remote",
+    profile: {
+      id: "billing-host",
+      name: "Billing",
+      host: "example.invalid",
+      port: 22,
+      username: "tester",
+      authMethod: { type: "sshAgent" },
+      helperPath: "helper",
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    secret: { password: "fixture" },
+  };
+  const user = userEvent.setup();
+  syncConfig.mockReturnValue({ config: { source: "modelinfo.dev" } });
+  try {
+    render(<PricingConfigPanel target={target} />);
+    expect(syncConfig).toHaveBeenLastCalledWith(target);
+    await user.click(
+      screen.getByRole("button", {
+        name: "usage.importFromModelsDev:modelinfo.dev",
+      }),
+    );
+    expect(screen.getByTestId("pricing-picker")).toHaveAttribute(
+      "data-host",
+      "billing-host",
+    );
+    await user.click(screen.getByRole("button", { name: "usage.addPricing" }));
+    expect(screen.getByTestId("pricing-edit-modal")).toHaveAttribute(
+      "data-host",
+      "billing-host",
+    );
+  } finally {
+    syncConfig.mockReset();
+  }
 });
 
 it("waits for the selected catalog before allowing a manual import", async () => {

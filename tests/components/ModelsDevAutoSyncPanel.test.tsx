@@ -262,7 +262,7 @@ describe("ModelsDevAutoSyncPanel", () => {
     // v4 的面板标题键
     expect(
       await screen.findByText(
-        "usage.pricing.modelsDevTitle:usage.modelsDevAutoSync.disabled",
+        "usage.pricing.modelsDevTitle:models.dev:usage.modelsDevAutoSync.disabled",
       ),
     ).toBeInTheDocument();
     expect(getModelsDevSyncConfig).toHaveBeenCalledWith(remoteTarget);
@@ -353,12 +353,15 @@ describe("ModelsDevAutoSyncPanel", () => {
     );
 
     await waitFor(() =>
-      expect(saveModelsDevSyncConfig).toHaveBeenCalledWith({
-        ...state.config,
-        source: "modelinfo.dev",
-        lastSyncAt: null,
-        lastSyncError: null,
-      }),
+      expect(saveModelsDevSyncConfig).toHaveBeenCalledWith(
+        {
+          ...state.config,
+          source: "modelinfo.dev",
+          lastSyncAt: null,
+          lastSyncError: null,
+        },
+        { type: "local" },
+      ),
     );
 
     expect(
@@ -431,6 +434,7 @@ describe("ModelsDevAutoSyncPanel", () => {
           selectedModelKeys: ["modelinfo:zhipu/glm-5", "openai/gpt-5"],
           excludedCommonModelKeys: ["openai/gpt-4o"],
         }),
+        { type: "local" },
       ),
     );
   });
@@ -463,6 +467,7 @@ describe("ModelsDevAutoSyncPanel", () => {
           selectedModelKeys: ["deepseek/deepseek-chat"],
           excludedCommonModelKeys: ["modelinfo:deepseek/deepseek-chat"],
         }),
+        { type: "local" },
       ),
     );
   });

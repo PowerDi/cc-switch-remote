@@ -704,7 +704,12 @@ describe("SwitchModePanel — Stack mode", () => {
     const again = renderPanel("codex", { route: provider("route") });
     await waitFor(() => {
       expect(
-        again.queryClient.getQueryData(["providers", "codex", "stack"]),
+        again.queryClient.getQueryData([
+          "providers",
+          "codex",
+          "local",
+          "stack",
+        ]),
       ).toEqual(expect.objectContaining({ staleRevision: "r1" }));
       expect(
         screen.queryByText("proxy.stackMode.codexStale.title"),

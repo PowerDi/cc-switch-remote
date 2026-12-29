@@ -7,6 +7,7 @@ import type { ManagementTarget } from "@/lib/api";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
+  settings: vi.fn().mockResolvedValue({ quotaPaceDisplay: "all" }),
   copilot: vi.fn(),
   xai: vi.fn(),
   supported: true,
@@ -14,11 +15,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@/lib/api/remote", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api/remote")>()),
-  remoteApi: { fetchCopilotUsage: mocks.copilot, getXaiOauthQuota: mocks.xai },
-}));
-// Display preference is desktop UI state, independent of the account target.
-vi.mock("@/components/quota/useQuotaDisplay", () => ({
-  useQuotaDisplay: () => "left",
+  remoteApi: {
+    getSettings: mocks.settings,
+    fetchCopilotUsage: mocks.copilot,
+    getXaiOauthQuota: mocks.xai,
+  },
 }));
 vi.mock("@/components/providers/forms/hooks/useManagedAccountUsers", () => ({
   useManagedAccountUsers: () => () => [],
@@ -89,6 +90,7 @@ describe("managed account quota target routing", () => {
   beforeEach(() => {
     mocks.supported = true;
     mocks.invoke.mockReset();
+    mocks.settings.mockClear();
     mocks.copilot.mockReset();
     mocks.xai.mockReset();
   });
@@ -114,6 +116,10 @@ describe("managed account quota target routing", () => {
       fireEvent.click(refresh);
       await waitFor(() =>
         expect(remote.mock.calls.length).toBeGreaterThan(calls),
+      );
+      expect(mocks.settings).toHaveBeenCalledWith(
+        target.profile,
+        target.secret,
       );
       expect(mocks.invoke).not.toHaveBeenCalled();
     });

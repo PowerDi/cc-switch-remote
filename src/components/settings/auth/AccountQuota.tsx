@@ -15,7 +15,10 @@ import {
   useNow,
 } from "@/components/quota/QuotaLines";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
-import { useShowQuotaPace } from "@/components/quota/useQuotaPaceDisplay";
+import {
+  QuotaTargetContext,
+  useShowQuotaPace,
+} from "@/components/quota/useQuotaPaceDisplay";
 import {
   QuotaBreakdownChevron,
   QuotaBreakdownRow,
@@ -82,6 +85,7 @@ export type AccountQuotaState =
   | null;
 
 interface AccountQuotaColumnProps {
+  target?: ManagementTarget;
   /** 账号名，拼进刷新按钮的无障碍名字 */
   login: string;
   state: AccountQuotaState;
@@ -105,6 +109,7 @@ interface AccountQuotaColumnProps {
  * 打开页面时查一次，不轮询；↻ 手动重查。
  */
 export function AccountQuotaColumn({
+  target,
   login,
   state,
   queriedAt,
@@ -115,7 +120,7 @@ export function AccountQuotaColumn({
   refreshHint,
 }: AccountQuotaColumnProps) {
   const { t, i18n } = useTranslation();
-  const showQuotaPace = useShowQuotaPace();
+  const showQuotaPace = useShowQuotaPace(target);
   const locale = i18n?.language;
   const clockActive =
     state?.kind === "rows" &&
@@ -144,7 +149,7 @@ export function AccountQuotaColumn({
   );
 
   return (
-    <>
+    <QuotaTargetContext.Provider value={target}>
       <div
         className={cn(
           "auth-quota-col flex shrink-0 flex-col gap-0.5",
@@ -222,7 +227,7 @@ export function AccountQuotaColumn({
         disabled={refreshDisabled}
         hint={refreshHint}
       />
-    </>
+    </QuotaTargetContext.Provider>
   );
 }
 
@@ -390,7 +395,7 @@ export function CopilotAccountQuota({
   login: string;
 }) {
   const { t, i18n } = useTranslation();
-  const display = useQuotaDisplay();
+  const display = useQuotaDisplay(target);
   const query = useCopilotQuota(accountId, {
     target,
     enabled: true,
@@ -426,6 +431,7 @@ export function CopilotAccountQuota({
 
   return (
     <AccountQuotaColumn
+      target={target}
       login={login}
       state={state}
       idle={query.manualIdle}
@@ -462,7 +468,7 @@ function subscriptionAccountQuota(
     login: string;
   }) {
     const { t, i18n } = useTranslation();
-    const display = useQuotaDisplay();
+    const display = useQuotaDisplay(target);
     const {
       data: quota,
       isFetching: loading,
@@ -471,6 +477,7 @@ function subscriptionAccountQuota(
     } = useQuota(accountId, { target, enabled: true, autoQuery: false });
     return (
       <AccountQuotaColumn
+        target={target}
         login={login}
         state={subscriptionQuotaState(
           t,

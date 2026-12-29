@@ -364,7 +364,7 @@ export function PricingConfigPanel({
 } = {}) {
   const { t } = useTranslation();
   const { data: pricing, isLoading, error } = useModelPricing(target);
-  const { data: syncState } = usePricingSyncConfig();
+  const { data: syncState } = usePricingSyncConfig(target);
   const [isSwitchingSource, setIsSwitchingSource] = useState(false);
   const catalogSource =
     syncState && !isSwitchingSource
@@ -448,15 +448,17 @@ export function PricingConfigPanel({
             else handleAddNew(trimmedQuery);
           }}
         />
-        <Button
-          type="button"
-          variant="neutral"
-          size="compact"
-          onClick={() => setPickerOpen(true)}
-        >
-          <Globe className="h-3.5 w-3.5" />
-          {t("usage.importFromModelsDev")}
-        </Button>
+        {catalogSource && (
+          <Button
+            type="button"
+            variant="neutral"
+            size="compact"
+            onClick={() => setPickerOpen(true)}
+          >
+            <Globe className="h-3.5 w-3.5" />
+            {t("usage.importFromModelsDev", { source: catalogSource })}
+          </Button>
+        )}
         <Button
           type="button"
           variant="neutral"
@@ -611,6 +613,8 @@ export function PricingConfigPanel({
           open={!!editingModel}
           model={editingModel}
           isNew={isAddingNew}
+          source={catalogSource}
+          target={target}
           onClose={() => {
             setEditingModel(null);
             setIsAddingNew(false);
@@ -618,8 +622,9 @@ export function PricingConfigPanel({
         />
       )}
 
-      {pickerOpen && (
+      {catalogSource && pickerOpen && (
         <ModelsDevPickerDialog
+          target={target}
           open={pickerOpen}
           source={catalogSource}
           onClose={() => setPickerOpen(false)}

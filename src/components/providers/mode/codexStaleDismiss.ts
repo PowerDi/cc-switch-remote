@@ -5,16 +5,21 @@
  * 还是关掉的。目录或登录换了代，revision 不同，提示重新出现。
  * 不写入 acknowledge：那条只给看不到进程时的提示用。
  */
-let dismissedRevision: string | null = null;
+const dismissedRevisions = new Map<string, string>();
 
-export function readDismissedCodexStaleRevision(): string | null {
-  return dismissedRevision;
+export function readDismissedCodexStaleRevision(
+  targetKey = "local",
+): string | null {
+  return dismissedRevisions.get(targetKey) ?? null;
 }
 
-export function dismissCodexStaleRevision(revision: string): void {
-  dismissedRevision = revision;
+export function dismissCodexStaleRevision(
+  revision: string,
+  targetKey = "local",
+): void {
+  dismissedRevisions.set(targetKey, revision);
 }
 
 export function resetDismissedCodexStaleRevision(): void {
-  dismissedRevision = null;
+  dismissedRevisions.clear();
 }

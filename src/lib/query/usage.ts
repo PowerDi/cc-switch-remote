@@ -9,7 +9,10 @@ import { supportsLocalUsageRead } from "@/lib/api/usageSupport";
 import { useTargetCapability } from "@/hooks/useTargetCapability";
 import { useUsageTargetScope } from "./usageTargetScope";
 import { usageApi } from "@/lib/api/usage";
-import { pricingSyncConfigQueryOptions } from "@/lib/modelsDevAutoSync";
+import {
+  modelsDevSyncConfigKey,
+  pricingSyncConfigQueryOptions,
+} from "@/lib/modelsDevAutoSync";
 import { resolveUsageRange } from "@/lib/usageRange";
 import { LOCAL_MANAGEMENT_TARGET } from "@/lib/managementTarget";
 import type { ManagementTarget } from "@/lib/api/remote";
@@ -533,8 +536,14 @@ export function useProviderLimits(
   });
 }
 
-export function usePricingSyncConfig() {
-  return useQuery(pricingSyncConfigQueryOptions);
+export function usePricingSyncConfig(
+  target: ManagementTarget = LOCAL_MANAGEMENT_TARGET,
+) {
+  return useQuery({
+    ...pricingSyncConfigQueryOptions,
+    queryKey: modelsDevSyncConfigKey(target),
+    queryFn: () => usageApi.getModelsDevSyncConfig(target),
+  });
 }
 
 export function useUpdateModelPricing(

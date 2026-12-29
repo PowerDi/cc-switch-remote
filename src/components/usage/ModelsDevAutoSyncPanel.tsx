@@ -254,10 +254,7 @@ function AutoSyncDialog({
         ).sort(),
         excludedCommonModelKeys: Array.from(excludedCommonModelKeys).sort(),
       };
-      await usageApi.saveModelsDevSyncConfig(
-        config,
-        target.type === "remote" ? target : undefined,
-      );
+      await usageApi.saveModelsDevSyncConfig(config, target);
       onSaved({ ...state, config });
       toast.success(t("usage.modelsDevAutoSync.selectionSaved"));
       onClose();
@@ -542,10 +539,7 @@ export function ModelsDevAutoSyncPanel({
     if (!data) return;
     setIsSaving(true);
     try {
-      await usageApi.saveModelsDevSyncConfig(
-        config,
-        target.type === "remote" ? target : undefined,
-      );
+      await usageApi.saveModelsDevSyncConfig(config, target);
       updateCachedState({ ...data, config });
     } catch (saveError) {
       toast.error(String(saveError));

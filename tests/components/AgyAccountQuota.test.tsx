@@ -1773,19 +1773,26 @@ describe("AgyAccountQuota", () => {
     const { result } = renderHook(() => useSubscriptionQuota("agy", true), {
       wrapper: wrapperFor(client),
     });
-    await waitFor(() => expect(mocks.getQuota).toHaveBeenCalledWith("agy"));
+    await waitFor(() =>
+      expect(mocks.getQuota).toHaveBeenCalledWith("agy", { type: "local" }),
+    );
 
     await act(async () => {
       await result.current.refetch();
     });
-    expect(mocks.getQuota).toHaveBeenNthCalledWith(2, "agy", { force: true });
+    expect(mocks.getQuota).toHaveBeenNthCalledWith(
+      2,
+      "agy",
+      { type: "local" },
+      { force: true },
+    );
 
     await act(async () => {
       await client.invalidateQueries({
-        queryKey: ["subscription", "quota", "agy"],
+        queryKey: ["subscription", "quota", "local", "agy"],
       });
     });
-    expect(mocks.getQuota).toHaveBeenNthCalledWith(3, "agy");
+    expect(mocks.getQuota).toHaveBeenNthCalledWith(3, "agy", { type: "local" });
   });
 
   it("refetches an old unbound snapshot even when IPC returned it just now", async () => {
@@ -1793,12 +1800,14 @@ describe("AgyAccountQuota", () => {
     mocks.getQuota.mockResolvedValue(makeQuota({ queriedAt: Date.now() }));
 
     const client = newClient();
-    client.setQueryData(["subscription", "quota", "agy"], makeQuota());
+    client.setQueryData(["subscription", "quota", "local", "agy"], makeQuota());
     render(<SubscriptionQuotaFooter appId="agy" isCurrent />, {
       wrapper: wrapperFor(client),
     });
 
-    await waitFor(() => expect(mocks.getQuota).toHaveBeenCalledWith("agy"));
+    await waitFor(() =>
+      expect(mocks.getQuota).toHaveBeenCalledWith("agy", { type: "local" }),
+    );
   });
 
   it("passes card autoQueryInterval maxAgeSecs for unbound agy card and force=true on manual refresh", async () => {
@@ -1813,13 +1822,23 @@ describe("AgyAccountQuota", () => {
     );
 
     expect(await screen.findByText("剩余 70%")).toBeInTheDocument();
-    expect(mocks.getQuota).toHaveBeenNthCalledWith(1, "agy", {
-      maxAgeSecs: 60,
-    });
+    expect(mocks.getQuota).toHaveBeenNthCalledWith(
+      1,
+      "agy",
+      { type: "local" },
+      {
+        maxAgeSecs: 60,
+      },
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "刷新" }));
     await waitFor(() => expect(mocks.getQuota).toHaveBeenCalledTimes(2));
-    expect(mocks.getQuota).toHaveBeenNthCalledWith(2, "agy", { force: true });
+    expect(mocks.getQuota).toHaveBeenNthCalledWith(
+      2,
+      "agy",
+      { type: "local" },
+      { force: true },
+    );
   });
 
   it("passes card autoQueryInterval maxAgeSecs for bound AgyAccountQuotaFooter and force=true on manual refresh", async () => {

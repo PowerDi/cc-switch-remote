@@ -73,7 +73,7 @@ describe("backup API", () => {
     );
     await expect(
       backupsApi.restoreDbBackup("created.db", remoteTarget),
-    ).resolves.toBe("safety-backup");
+    ).resolves.toEqual({ backupId: "safety-backup", warning: null });
     await expect(
       backupsApi.renameDbBackup("created.db", "renamed", remoteTarget),
     ).resolves.toBe("renamed.db");

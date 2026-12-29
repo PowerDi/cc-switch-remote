@@ -29,7 +29,7 @@ const CodexOauthAccountQuota: React.FC<CodexOauthAccountQuotaProps> = ({
   target,
 }) => {
   const { t, i18n } = useTranslation();
-  const display = useQuotaDisplay();
+  const display = useQuotaDisplay(target);
   const {
     data: quota,
     isFetching: loading,
@@ -43,6 +43,7 @@ const CodexOauthAccountQuota: React.FC<CodexOauthAccountQuotaProps> = ({
 
   return (
     <AccountQuotaColumn
+      target={target}
       login={login}
       state={subscriptionQuotaState(t, quota, loading, i18n.language, display)}
       queriedAt={quota?.queriedAt ?? null}

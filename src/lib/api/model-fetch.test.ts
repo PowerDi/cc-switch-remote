@@ -19,7 +19,7 @@ const toastErrorMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/toast", () => ({ toast: { error: toastErrorMock } }));
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: (...args: unknown[]) => invokeMock(...args),
+  invoke: invokeMock,
 }));
 
 vi.mock("./remote", async () => {

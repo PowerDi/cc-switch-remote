@@ -218,7 +218,8 @@ describe("useUsageCacheBridge", () => {
       }),
     );
     expect(
-      client.getQueryState(["subscription", "quota", "agy"])?.dataUpdatedAt,
+      client.getQueryState(["subscription", "quota", "local", "agy"])
+        ?.dataUpdatedAt,
     ).toBe(5000);
 
     const older: SubscriptionQuota = makeQuota({
@@ -234,9 +235,9 @@ describe("useUsageCacheBridge", () => {
         data: older,
       }),
     );
-    expect(client.getQueryData(["subscription", "quota", "agy"])).toEqual(
-      first,
-    );
+    expect(
+      client.getQueryData(["subscription", "quota", "local", "agy"]),
+    ).toEqual(first);
 
     const expired: SubscriptionQuota = makeQuota({
       credentialStatus: "expired",
@@ -252,9 +253,9 @@ describe("useUsageCacheBridge", () => {
         data: expired,
       }),
     );
-    expect(client.getQueryData(["subscription", "quota", "agy"])).toEqual(
-      expired,
-    );
+    expect(
+      client.getQueryData(["subscription", "quota", "local", "agy"]),
+    ).toEqual(expired);
 
     unmount();
     client.clear();

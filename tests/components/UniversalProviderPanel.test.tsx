@@ -92,6 +92,35 @@ describe("UniversalProviderPanel add", () => {
     );
   };
 
+  it("keeps the saved provider on its remote host when sync fails", async () => {
+    const target = {
+      type: "remote" as const,
+      profile: {
+        id: "host-a",
+        name: "Host A",
+        host: "example.invalid",
+        port: 22,
+        username: "tester",
+        authMethod: { type: "sshAgent" as const },
+        helperPath: "helper",
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      secret: { password: "fixture" },
+    };
+    api.sync.mockRejectedValueOnce(new Error("sync failed"));
+    render(<UniversalProviderPanel target={target} />);
+    await addProvider(userEvent.setup());
+    await screen.findByText("Gateway");
+    expect(api.upsert).toHaveBeenCalledWith(newProvider, target);
+    expect(api.sync).toHaveBeenCalledWith("u2", target);
+    expect(api.getAll.mock.calls).toEqual([[target], [target]]);
+    expect(toast.warning).toHaveBeenCalledWith(
+      "universalProvider.addedButSyncFailed",
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
   it("creates the first provider from the button the empty hint points to", async () => {
     const user = userEvent.setup();
     api.sync.mockResolvedValue(true);
@@ -101,7 +130,7 @@ describe("UniversalProviderPanel add", () => {
     await addProvider(user);
 
     await screen.findByText("Gateway");
-    expect(api.sync).toHaveBeenCalledWith("u2");
+    expect(api.sync).toHaveBeenCalledWith("u2", { type: "local" });
     expect(toast.success).toHaveBeenCalledWith(
       "universalProvider.addedAndSynced",
     );

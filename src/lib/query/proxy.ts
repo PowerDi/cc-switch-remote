@@ -257,13 +257,13 @@ export function useSetProxyStackRoleBindings() {
     onSuccess: async (_data, variables) => {
       // 写入已确认的绑定：即使刷新失败，重开 Sheet 也不能从旧缓存起稿并覆盖它。
       queryClient.setQueryData<ProxyStack>(
-        ["providers", variables.appType, "stack"],
+        ["providers", variables.appType, "local", "stack"],
         (stack) =>
           stack ? { ...stack, roleBindings: variables.bindings } : stack,
       );
       // 等刷新结束再关闭 Sheet；候选和失效状态仍以服务端视图为准。
       await queryClient.invalidateQueries({
-        queryKey: ["providers", variables.appType],
+        queryKey: ["providers", variables.appType, "local"],
       });
       // 契约重写会清掉 `/model` 保存的选择，和添加聚合成员时一样提示重新选
       toast.success(t("provider.roleBindingsSaved"), {
@@ -288,7 +288,7 @@ export function useSetProxyStackRoleBindings() {
     onSettled: (_data, error, variables) => {
       if (error) {
         queryClient.invalidateQueries({
-          queryKey: ["providers", variables.appType],
+          queryKey: ["providers", variables.appType, "local"],
         });
       }
     },

@@ -201,4 +201,5 @@ Still unverified: non-x86_64 / macOS hosts, and the release chain (tag, `latest.
 - **remote-adapted**：工具环境、设置、备份恢复、用量和模型定价通过选定 Helper/SSH target 执行，并按连接代次隔离缓存。
 - **unsupported/local-only**：桌面更新/重启、桌面安装检测、官方账号授权、路由接管、本机终端启动和本机 proxy takeover 不由远端配置能力隐式开放。
 - **已修复**：按管理目标读取 Pi / OMP 的标识锁定状态、Claude / Codex 模式与官方卡账号。远端 Codex 新增时保留账号选择；已绑定卡只显示账号归属，不允许改绑。远端供应商增删改不触发本机桌面重启探测。授权中心按目标读取排序和隐藏设置，远端只保留 Helper 已支持的 GitHub Copilot、Codex 和 xAI。
-- **验证范围**：已用定向测试覆盖表单校验、保留脱敏密钥、账号与配置隔离、Skills 命令分发和旧 Helper 门控。未运行全量套件；真实 SSH、旧安装升级、实机安装和完整发布链尚未验证。
+- **已修复**：定价来源、手动导入和编辑窗口、授权中心的额度显示与消耗节奏使用所选目标的设置。统一供应商保存成功但同步失败时刷新该主机列表并单独提示。Codex 旧模型通知按目标记忆；Claude 聚合档位绑定写入仅限本机，远端 Helper 暂无此命令。
+- **验证范围**：定向测试覆盖表单校验、保留脱敏密钥、账号与配置隔离、Skills 命令分发和旧 Helper 门控。首轮主线 CI 暴露 Clippy 和前端回归，修复后定向复验；Linux Helper 另做双架构构建验证。真实 SSH 与实机覆盖安装未执行。
