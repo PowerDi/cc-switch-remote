@@ -451,12 +451,12 @@ pub fn ensure_remote_app_config_dir_initialized() -> Result<(), AppError> {
     Ok(())
 }
 
-/// 获取应用配置目录路径 (~/.cc-switch-remote)
-
-/// 上游新代码使用的默认配置目录入口；在 fork 中保持开发/正式数据隔离与 fork 目录名。
+/// 返回当前构建的默认目录，不跟随用户设置的路径覆盖。
 pub(crate) fn get_default_app_config_dir() -> PathBuf {
     default_app_config_dir()
 }
+
+/// 获取应用配置目录路径，优先使用用户设置的路径覆盖。
 pub fn get_app_config_dir() -> PathBuf {
     if let Some(custom) = crate::app_store::get_app_config_dir_override() {
         return custom;

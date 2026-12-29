@@ -164,6 +164,8 @@ pub async fn get_install_manager_availability(
     crate::tool_environment::get_install_manager_availability(methods).await
 }
 
+// Keep named IPC arguments compatible with existing desktop clients.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn run_tool_lifecycle_action(
     app: AppHandle,
