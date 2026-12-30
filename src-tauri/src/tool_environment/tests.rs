@@ -1461,7 +1461,7 @@ fn effective_path_keeps_process_entries_with_non_unicode_path() {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "commands::misc::tests::effective_path_keeps_process_entries_with_non_unicode_path",
+            "tool_environment::tests::effective_path_keeps_process_entries_with_non_unicode_path",
             "--nocapture",
         ])
         .env(CHILD, "1")
@@ -1616,7 +1616,7 @@ fn resolve_windows_reparse_path_succeeds_under_redirection_guard() {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "commands::misc::tests::resolve_windows_reparse_path_succeeds_under_redirection_guard",
+            "tool_environment::tests::resolve_windows_reparse_path_succeeds_under_redirection_guard",
             "--nocapture",
         ])
         .env(CHILD_JUNCTION, &junction)
@@ -1792,7 +1792,7 @@ fn effective_path_string_gates_reparse_expansion_and_resolves_fnm_junction_under
         let output = std::process::Command::new(&exe)
                 .args([
                     "--exact",
-                    "commands::misc::tests::effective_path_string_gates_reparse_expansion_and_resolves_fnm_junction_under_rg",
+                    "tool_environment::tests::effective_path_string_gates_reparse_expansion_and_resolves_fnm_junction_under_rg",
                     "--nocapture",
                 ])
                 .env(CHILD_MODE, mode)
