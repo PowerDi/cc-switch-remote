@@ -31,7 +31,11 @@ const workflow = parse(
     { branches: string[]; "paths-ignore": string[] }
   >;
   jobs: {
-    changes: { outputs: Record<string, string>; steps: Step[] };
+    changes: {
+      "runs-on": string;
+      outputs: Record<string, string>;
+      steps: Step[];
+    };
     frontend: Job;
     backend: Job & { strategy: { matrix: { os: string[] } } };
     "backend-windows-wsl2": Job;
@@ -154,13 +158,11 @@ describe("Remote CI checks", () => {
     expect(requiredStep(frontend, name).run).toBe(command);
   });
 
-  it("runs formatting, clippy and all Rust tests on every platform", () => {
+  it("runs Rust checks only on Linux and Windows", () => {
     expect(backend["runs-on"]).toBe("${{ matrix.os }}");
-    expect(backend.strategy.matrix.os).toEqual([
-      "ubuntu-22.04",
-      "windows-latest",
-      "macos-latest",
-    ]);
+    expect(backend.strategy.matrix).toEqual({
+      os: ["ubuntu-22.04", "windows-latest"],
+    });
     expect(requiredStep(backend, "Check Rust formatting").run).toBe(
       "cargo fmt --check --manifest-path src-tauri/Cargo.toml",
     );
@@ -225,28 +227,20 @@ function rustFiles(dir: string): string[] {
 }
 
 describe("CI platform path coverage", () => {
-  const sources = [
-    ...rustFiles("src-tauri/src"),
-    ...rustFiles("src-tauri/tests"),
-  ].map((file) => ({
-    file,
-    source: readFileSync(path.join(root, file), "utf8"),
-  }));
-
-  it("covers Rust-only PRs, including new modules", () => {
+  it("covers Rust-only PRs, including new and platform-specific modules", () => {
+    const sources = [
+      ...rustFiles("src-tauri/src"),
+      ...rustFiles("src-tauri/tests"),
+    ];
     const matches = picomatch(filters.backend, { dot: true });
     expect(matches("src-tauri/src/new_platform_module.rs")).toBe(true);
-    expect(sources.filter(({ file }) => !matches(file))).toEqual([]);
+    expect(sources.filter((file) => !matches(file))).toEqual([]);
   });
 
-  it("covers existing macOS code even when a diff does not include its cfg", () => {
-    const matches = picomatch(filters.backend, { dot: true });
-    const platform =
-      /target_os\s*=\s*"macos"|target_vendor\s*=\s*"apple"|std::os::macos/;
-    const uncovered = sources
-      .filter(({ source }) => platform.test(source))
-      .map(({ file }) => file)
-      .filter((file) => !matches(file));
-    expect(uncovered).toEqual([]);
+  it("keeps standalone CI jobs on Linux or Windows", () => {
+    for (const [name, job] of Object.entries(workflow.jobs)) {
+      if (name === "backend") continue;
+      expect(job["runs-on"], name).toMatch(/^(ubuntu|windows)-/);
+    }
   });
 });
