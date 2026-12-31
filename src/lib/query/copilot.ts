@@ -10,6 +10,7 @@ import {
   type QuotaDetail,
 } from "@/lib/api/copilot";
 import type { QuotaTier } from "@/types/subscription";
+import { useRemotePollingAllowed } from "@/hooks/useRemotePolling";
 import { isManualIdle, useQuotaPolicy } from "./quotaPolicy";
 
 const REFETCH_INTERVAL = 5 * 60 * 1000; // 5 minutes
@@ -81,7 +82,8 @@ export function useCopilotQuota(
   const targetRef = useLatestTarget(target);
   const policy = useQuotaPolicy(target);
   const autoAllowed = policy.autoAllowed;
-  const autoQuery = autoAllowed && (options.autoQuery ?? false);
+  const polling = useRemotePollingAllowed(target);
+  const autoQuery = polling && autoAllowed && (options.autoQuery ?? false);
   const query = useQuery<CopilotQuota>({
     queryKey: ["copilot", "quota", targetKey, accountId ?? "default"],
     queryFn: async (): Promise<CopilotQuota> => {

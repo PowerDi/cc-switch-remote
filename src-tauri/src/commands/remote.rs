@@ -262,6 +262,9 @@ pub async fn remote_install_helper(
     secret: Option<RemoteConnectionSecret>,
 ) -> Result<RemoteHealth, RemoteOperationError> {
     validate_profile(&profile).map_err(|e| RemoteOperationError::new("invalid-profile", e))?;
+    let _hold = remote_session_manager()
+        .hold_for_install(&profile, secret.as_ref())
+        .await;
     let status: serde_json::Value = match install_helper_json(&profile, secret.as_ref()).await {
         Ok(status) => status,
         Err(error) if should_try_local_helper_install_fallback(&error) => {

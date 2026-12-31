@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
+import { useRemotePollingAllowed } from "@/hooks/useRemotePolling";
 import { usageApi } from "@/lib/api/usage";
 import { usageKeys } from "@/lib/query/usage";
 import { LOCAL_MANAGEMENT_TARGET } from "@/lib/managementTarget";
@@ -25,10 +26,12 @@ export function DataSourceBar({
   target = LOCAL_MANAGEMENT_TARGET,
 }: DataSourceBarProps) {
   const { t } = useTranslation();
+  const polling = useRemotePollingAllowed(target);
   const { data: sources } = useQuery({
     queryKey: [...usageKeys.all(target), "data-sources"],
     queryFn: () => usageApi.getDataSourceBreakdown(target),
-    refetchInterval: refreshIntervalMs > 0 ? refreshIntervalMs : false,
+    refetchInterval:
+      polling && refreshIntervalMs > 0 ? refreshIntervalMs : false,
     refetchIntervalInBackground: false,
   });
 

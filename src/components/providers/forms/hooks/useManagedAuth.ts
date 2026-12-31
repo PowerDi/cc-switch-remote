@@ -24,6 +24,7 @@ import type {
   ManagedAuthDeviceCodeResponse,
 } from "@/lib/api";
 import { formatRemoteOperationError } from "@/lib/remoteHealth";
+import { useRemotePollingAllowed } from "@/hooks/useRemotePolling";
 import { useTargetQueryIdentityReset } from "@/hooks/useTargetQueryIdentityReset";
 
 type PollingState = "idle" | "polling" | "success" | "error";
@@ -55,6 +56,7 @@ export function useManagedAuth(
 ) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const polling = useRemotePollingAllowed(target);
   const targetKey = getManagementTargetKey(target);
   const queryKey = useMemo(
     () => [
@@ -154,7 +156,7 @@ export function useManagedAuth(
     // A rejected xAI refresh token is persisted as `requires_reauth` by the
     // proxy hot path. Periodically refresh local status so an already-open Auth
     // Center stops showing the account as logged in without requiring a reload.
-    refetchInterval: authProvider === "xai_oauth" ? 15_000 : false,
+    refetchInterval: polling && authProvider === "xai_oauth" ? 15_000 : false,
   });
 
   const refetchManagedAuthStatus = useCallback(async () => {

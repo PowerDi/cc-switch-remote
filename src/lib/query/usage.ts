@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { supportsLocalUsageRead } from "@/lib/api/usageSupport";
 import { useTargetCapability } from "@/hooks/useTargetCapability";
+import { useRemotePollingAllowed } from "@/hooks/useRemotePolling";
 import { useUsageTargetScope } from "./usageTargetScope";
 import { usageApi } from "@/lib/api/usage";
 import {
@@ -27,8 +28,10 @@ function useTargetUsageQuery<T>(
   options: UseQueryOptions<T>,
 ) {
   const scope = useUsageTargetScope(target);
+  const polling = useRemotePollingAllowed(target);
   return useQuery({
     ...options,
+    refetchInterval: polling ? options.refetchInterval : false,
     queryKey: scope.key(options.queryKey),
     placeholderData:
       options.placeholderData === keepPreviousData

@@ -21,6 +21,7 @@ fn parses_session_success_response() {
     assert_eq!(response.id, "1");
     assert!(response.ok);
     assert_eq!(response.data, Some(json!({"value":42})));
+    assert_eq!(response.session_routing_running, None);
 }
 
 #[test]

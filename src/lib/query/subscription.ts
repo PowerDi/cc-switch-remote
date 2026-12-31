@@ -3,6 +3,7 @@ import {
   useTargetConnectionEpoch,
   withConnectionEpoch,
 } from "@/hooks/useTargetConnectionEpoch";
+import { useRemotePollingAllowed } from "@/hooks/useRemotePolling";
 import { useRef } from "react";
 import {
   notifyManager,
@@ -440,6 +441,7 @@ export function useSubscriptionQuota(
   target: ManagementTarget = { type: "local" },
 ) {
   const epoch = useTargetConnectionEpoch(target);
+  const polling = useRemotePollingAllowed(target);
   const force = useRef(false);
   const queryClient = useQueryClient();
   const queryKey = withConnectionEpoch(
@@ -468,7 +470,10 @@ export function useSubscriptionQuota(
         : subscriptionApi.getQuota(appId, target, { maxAgeSecs });
     },
     enabled: autoAllowed && enabled && appHas(appId, "officialSubscription"),
-    ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
+    ...autoRefetch(
+      polling && autoAllowed && autoQuery,
+      autoQueryIntervalMinutes,
+    ),
     staleTime:
       appId === "agy"
         ? ({ state }) => agyQuotaStaleTime(staleMs, state)
@@ -521,6 +526,7 @@ export function useCodexOauthQuotaByAccountId(
   const epoch = useTargetConnectionEpoch(target);
   const policy = useQuotaPolicy(target);
   const autoAllowed = policy.autoAllowed;
+  const polling = useRemotePollingAllowed(target);
   const query = useQuery({
     queryKey: withConnectionEpoch(
       subscriptionKeys.codexOauthQuota(accountId, target),
@@ -528,7 +534,10 @@ export function useCodexOauthQuotaByAccountId(
     ),
     queryFn: () => subscriptionApi.getCodexOauthQuota(accountId, target),
     enabled: autoAllowed && enabled,
-    ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
+    ...autoRefetch(
+      polling && autoAllowed && autoQuery,
+      autoQueryIntervalMinutes,
+    ),
     staleTime:
       autoQueryIntervalMinutes > 0
         ? Math.max(autoQueryIntervalMinutes, 1) * 60 * 1000
@@ -590,6 +599,7 @@ export function useXaiOauthQuotaByAccountId(
   const epoch = useTargetConnectionEpoch(target);
   const policy = useQuotaPolicy(target);
   const autoAllowed = policy.autoAllowed;
+  const polling = useRemotePollingAllowed(target);
   const query = useQuery({
     queryKey: withConnectionEpoch(
       subscriptionKeys.xaiOauthQuota(accountId, target),
@@ -597,7 +607,10 @@ export function useXaiOauthQuotaByAccountId(
     ),
     queryFn: () => subscriptionApi.getXaiOauthQuota(accountId, target),
     enabled: autoAllowed && enabled,
-    ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
+    ...autoRefetch(
+      polling && autoAllowed && autoQuery,
+      autoQueryIntervalMinutes,
+    ),
     staleTime:
       autoQueryIntervalMinutes > 0
         ? Math.max(autoQueryIntervalMinutes, 1) * 60 * 1000

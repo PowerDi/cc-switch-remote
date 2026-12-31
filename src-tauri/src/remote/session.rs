@@ -15,16 +15,19 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as SyncMutex, Once};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::Mutex;
+use tokio::time::Instant;
 
 // Tool installs and upgrades can legitimately take several minutes on remote
 // servers. Timing out the helper session also tears down any in-process remote
 // routing runtime, so keep this higher than normal UI request timeouts.
 const REMOTE_SESSION_REQUEST_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const REMOTE_SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const REMOTE_SESSION_SWEEP_INTERVAL: Duration = Duration::from_secs(5);
 
 static REMOTE_SESSION_MANAGER: Lazy<RemoteSessionManager> =
     Lazy::new(RemoteSessionManager::default);
@@ -56,6 +59,8 @@ pub struct RemoteSessionResponseLine {
     pub ok: bool,
     pub data: Option<Value>,
     pub error: Option<RemoteCommandError>,
+    /// Absent on older helpers. `true` means this very process owns a route.
+    pub session_routing_running: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +124,7 @@ pub fn build_session_request_line(
 pub struct RemoteSessionManager {
     sessions: Arc<Mutex<HashMap<String, ManagedRemoteSession>>>,
     starter: Arc<dyn RemoteSessionStarter>,
+    idle_reaper: Once,
 }
 
 struct ManagedRemoteSession {
@@ -127,6 +133,130 @@ struct ManagedRemoteSession {
     status: RemoteSessionStatus,
     executor: Option<Arc<dyn RemoteSessionExecutor>>,
     pending: Option<Arc<tokio::sync::Notify>>,
+    activity: Arc<SessionActivity>,
+}
+
+struct SessionActivity {
+    commands: Mutex<()>,
+    state: SyncMutex<SessionActivityState>,
+}
+
+struct SessionActivityState {
+    in_flight: usize,
+    idle_since: Instant,
+    owns_routing: bool,
+    device_logins: HashMap<(String, [u8; 32]), Instant>,
+}
+
+impl Default for SessionActivity {
+    fn default() -> Self {
+        Self {
+            commands: Mutex::new(()),
+            state: SyncMutex::new(SessionActivityState {
+                in_flight: 0,
+                idle_since: Instant::now(),
+                owns_routing: false,
+                device_logins: HashMap::new(),
+            }),
+        }
+    }
+}
+
+impl SessionActivity {
+    fn lock(&self) -> std::sync::MutexGuard<'_, SessionActivityState> {
+        self.state.lock().unwrap_or_else(|error| error.into_inner())
+    }
+}
+
+impl SessionActivityState {
+    fn can_reap(&mut self, now: Instant) -> bool {
+        self.device_logins.retain(|_, expires| *expires > now);
+        self.in_flight == 0
+            && !self.owns_routing
+            && self.device_logins.is_empty()
+            && now.saturating_duration_since(self.idle_since) >= REMOTE_SESSION_IDLE_TIMEOUT
+    }
+
+    fn record_reply(&mut self, command: &[String], reply: &RemoteSessionResponseLine) {
+        let mut args = command.iter().map(String::as_str);
+        let group = args.next();
+        let action = args.next();
+        if let Some(running) = reply.session_routing_running {
+            self.owns_routing = running;
+        } else {
+            // Old helpers cannot distinguish their own server from a daemon.
+            // A failed start can have started a server before reporting an error.
+            let unsupported = reply
+                .error
+                .as_ref()
+                .is_some_and(|e| e.code == "unsupported_command");
+            match (group, action) {
+                (Some("routing-runtime"), Some("start")) | (Some("app-mode"), Some("enter"))
+                    if !unsupported =>
+                {
+                    self.owns_routing = true
+                }
+                (Some("routing-config"), Some("set-app")) if !unsupported => {
+                    // Disabling one app does not prove the others have stopped.
+                    let enabled = args
+                        .next()
+                        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                        .and_then(|config| config["enabled"].as_bool());
+                    self.owns_routing |= enabled != Some(false);
+                }
+                (Some("routing-runtime"), Some("stop" | "daemon-stop")) if reply.ok => {
+                    self.owns_routing = false;
+                }
+                (Some("routing-runtime"), Some("status" | "daemon-status"))
+                    if reply.ok
+                        && reply
+                            .data
+                            .as_ref()
+                            .and_then(|data| data.get("running"))
+                            .and_then(Value::as_bool)
+                            == Some(false) =>
+                {
+                    self.owns_routing = false
+                }
+                _ => {}
+            }
+        }
+        if group != Some("auth") || !reply.ok {
+            return;
+        }
+        let Some(provider) = args.next() else { return };
+        match action {
+            Some("start-login") => {
+                if let Some(data) = reply.data.as_ref() {
+                    if let Some(code) = data.get("device_code").and_then(Value::as_str) {
+                        let seconds = data
+                            .get("expires_in")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(900);
+                        let expires =
+                            Instant::now() + Duration::from_secs(seconds.clamp(1, 86_400));
+                        self.device_logins.insert(
+                            (provider.to_string(), Sha256::digest(code.as_bytes()).into()),
+                            expires,
+                        );
+                    }
+                }
+            }
+            Some("poll") if reply.data.as_ref().is_some_and(|data| !data.is_null()) => {
+                if let Some(code) = args.next() {
+                    self.device_logins
+                        .remove(&(provider.to_string(), Sha256::digest(code.as_bytes()).into()));
+                }
+            }
+            Some("cancel") if reply.data.as_ref().and_then(Value::as_bool) == Some(true) => {
+                if let Some(code) = args.next() {
+                    self.device_logins
+                        .remove(&(provider.to_string(), Sha256::digest(code.as_bytes()).into()));
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,7 +291,9 @@ trait RemoteSessionExecutor: Send + Sync {
         &'a self,
         request_id: &'a str,
         command: &'a [String],
-    ) -> Pin<Box<dyn Future<Output = Result<Value, RemoteSessionError>> + Send + 'a>>;
+    ) -> Pin<
+        Box<dyn Future<Output = Result<RemoteSessionResponseLine, RemoteSessionError>> + Send + 'a>,
+    >;
 
     fn close<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 }
@@ -198,13 +330,50 @@ impl Default for RemoteSessionManager {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             starter: Arc::new(ProcessSessionStarter),
+            idle_reaper: Once::new(),
         }
     }
 }
 
-struct RemoteSessionLease {
+pub(crate) struct RemoteSessionLease {
     executor: Arc<dyn RemoteSessionExecutor>,
     generation: u64,
+    activity: Arc<SessionActivity>,
+}
+
+impl RemoteSessionLease {
+    fn acquire(session: &ManagedRemoteSession, executor: Arc<dyn RemoteSessionExecutor>) -> Self {
+        session.activity.lock().in_flight += 1;
+        Self {
+            executor,
+            generation: session.generation,
+            activity: session.activity.clone(),
+        }
+    }
+}
+
+impl Drop for RemoteSessionLease {
+    fn drop(&mut self) {
+        let mut state = self.activity.lock();
+        state.in_flight -= 1;
+        if state.in_flight == 0 {
+            state.idle_since = Instant::now();
+        }
+    }
+}
+
+impl ManagedRemoteSession {
+    fn reset_to_idle(&mut self) {
+        self.generation = self.generation.saturating_add(1);
+        self.identity = None;
+        if let Some(notify) = self.pending.take() {
+            notify.notify_waiters();
+        }
+        self.status.state = RemoteSessionState::Idle;
+        self.status.last_error = None;
+        self.status.active_request_id = None;
+        self.activity = Arc::default();
+    }
 }
 
 impl RemoteSessionManager {
@@ -213,7 +382,45 @@ impl RemoteSessionManager {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             starter,
+            idle_reaper: Once::new(),
         }
+    }
+
+    fn ensure_idle_reaper(&self) {
+        self.idle_reaper.call_once(|| {
+            let sessions = Arc::downgrade(&self.sessions);
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(REMOTE_SESSION_SWEEP_INTERVAL);
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    tick.tick().await;
+                    let Some(sessions) = sessions.upgrade() else {
+                        break;
+                    };
+                    for executor in Self::take_idle_executors(&sessions).await {
+                        executor.close().await;
+                    }
+                }
+            });
+        });
+    }
+
+    async fn take_idle_executors(
+        sessions: &Mutex<HashMap<String, ManagedRemoteSession>>,
+    ) -> Vec<Arc<dyn RemoteSessionExecutor>> {
+        let mut sessions = sessions.lock().await;
+        let now = Instant::now();
+        let mut idle = Vec::new();
+        for session in sessions.values_mut() {
+            if session.executor.is_some()
+                && session.pending.is_none()
+                && session.activity.lock().can_reap(now)
+            {
+                idle.extend(session.executor.take());
+                session.reset_to_idle();
+            }
+        }
+        idle
     }
 
     pub async fn status(&self, profile_id: &str) -> RemoteSessionStatus {
@@ -242,6 +449,7 @@ impl RemoteSessionManager {
                 status,
                 executor: None,
                 pending: None,
+                activity: Arc::default(),
             });
     }
 
@@ -257,6 +465,24 @@ impl RemoteSessionManager {
                 session.status = status;
             }
         }
+    }
+
+    /// Helper installation uses a separate transport. Keep an existing matching
+    /// session alive during staging, without starting a connection for install.
+    pub(crate) async fn hold_for_install(
+        &self,
+        profile: &RemoteHostProfile,
+        secret: Option<&RemoteConnectionSecret>,
+    ) -> Option<RemoteSessionLease> {
+        let identity = RemoteSessionIdentity::new(profile, secret);
+        let sessions = self.sessions.lock().await;
+        let session = sessions
+            .get(&profile.id)
+            .filter(|s| s.identity.as_ref() == Some(&identity))?;
+        Some(RemoteSessionLease::acquire(
+            session,
+            session.executor.clone()?,
+        ))
     }
 
     pub async fn close(&self, profile_id: &str) -> bool {
@@ -294,18 +520,9 @@ impl RemoteSessionManager {
                 return false;
             }
             let existed = session.identity.is_some() || session.executor.is_some();
-            session.generation = session.generation.saturating_add(1);
-            session.identity = None;
-            if let Some(notify) = session.pending.take() {
-                notify.notify_waiters();
-            }
-            session.status = RemoteSessionStatus {
-                profile_id: profile_id.to_string(),
-                state: RemoteSessionState::Idle,
-                last_error: None,
-                active_request_id: None,
-            };
-            (existed, session.executor.take())
+            let executor = session.executor.take();
+            session.reset_to_idle();
+            (existed, executor)
         };
         if session.0 {
             if let Some(executor) = session.1 {
@@ -338,28 +555,50 @@ impl RemoteSessionManager {
         secret: Option<RemoteConnectionSecret>,
         helper_args: Vec<String>,
     ) -> Result<Value, AppError> {
+        self.ensure_idle_reaper();
         let request_id = uuid::Uuid::new_v4().to_string();
         let lease = self
             .get_or_start_executor(&profile, secret.as_ref())
             .await?;
-        self.set_status_if_generation(
-            &profile.id,
-            lease.generation,
-            RemoteSessionStatus {
+        // Keep IPC and state updates in the same order, including failed commands.
+        // The lease is counted before this wait, so queued work cannot be reaped.
+        let _command = lease.activity.commands.lock().await;
+        {
+            let mut sessions = self.sessions.lock().await;
+            let Some(session) = sessions.get_mut(&profile.id).filter(|session| {
+                session.generation == lease.generation
+                    && Arc::ptr_eq(&session.activity, &lease.activity)
+                    && session.executor.is_some()
+            }) else {
+                return Err(AppError::Message(RemoteSessionError::Closed.to_string()));
+            };
+            session.status = RemoteSessionStatus {
                 profile_id: profile.id.clone(),
                 state: RemoteSessionState::Busy,
                 last_error: None,
                 active_request_id: Some(request_id.clone()),
-            },
-        )
-        .await;
+            };
+        }
 
         let session_result = tokio::time::timeout(
             REMOTE_SESSION_REQUEST_TIMEOUT,
             lease.executor.execute(&request_id, &helper_args),
         )
         .await
-        .unwrap_or(Err(RemoteSessionError::Timeout));
+        .unwrap_or(Err(RemoteSessionError::Timeout))
+        .and_then(|reply| {
+            lease.activity.lock().record_reply(&helper_args, &reply);
+            if reply.ok {
+                Ok(reply.data.unwrap_or(Value::Null))
+            } else {
+                Err(RemoteSessionError::CommandFailed(reply.error.unwrap_or(
+                    RemoteCommandError {
+                        code: "remote_error".to_string(),
+                        message: "Remote helper command failed".to_string(),
+                    },
+                )))
+            }
+        });
 
         match &session_result {
             Ok(_) => {
@@ -394,6 +633,7 @@ impl RemoteSessionManager {
                             Some(session) if session.generation == lease.generation => {
                                 session.status = failed_status;
                                 session.pending = None;
+                                session.activity = Arc::default();
                                 session.executor.take()
                             }
                             _ => None,
@@ -438,10 +678,10 @@ impl RemoteSessionManager {
                 if let Some(session) = sessions.get_mut(&identity.profile_id) {
                     if session.identity.as_ref() == Some(&identity) {
                         if let Some(executor) = &session.executor {
-                            StartAction::Reuse(RemoteSessionLease {
-                                executor: executor.clone(),
-                                generation: session.generation,
-                            })
+                            StartAction::Reuse(RemoteSessionLease::acquire(
+                                session,
+                                executor.clone(),
+                            ))
                         } else if let Some(pending) = &session.pending {
                             StartAction::Wait {
                                 generation: session.generation,
@@ -490,6 +730,7 @@ impl RemoteSessionManager {
                                 },
                                 executor: None,
                                 pending: Some(pending.clone()),
+                                activity: Arc::default(),
                             },
                         );
                         StartAction::Start {
@@ -514,6 +755,7 @@ impl RemoteSessionManager {
                             },
                             executor: None,
                             pending: Some(pending.clone()),
+                            activity: Arc::default(),
                         },
                     );
                     StartAction::Start {
@@ -575,17 +817,14 @@ impl RemoteSessionManager {
                                             last_error: None,
                                             active_request_id: None,
                                         };
-                                        true
+                                        Some(RemoteSessionLease::acquire(session, executor.clone()))
                                     }
-                                    _ => false,
+                                    _ => None,
                                 }
                             };
                             pending.notify_waiters();
-                            if published {
-                                return Ok(RemoteSessionLease {
-                                    executor,
-                                    generation,
-                                });
+                            if let Some(lease) = published {
+                                return Ok(lease);
                             }
                             executor.close().await;
                             return Err(AppError::Message(
@@ -667,6 +906,7 @@ impl RemoteSessionProcess {
         command.args(build_ssh_serve_args(profile));
         let askpass = configure_password_auth_for_tokio(profile, secret, &mut command)?;
         command.stdin(Stdio::piped());
+        command.kill_on_drop(true);
         command.stdout(Stdio::piped());
         command.stderr(Stdio::piped());
 
@@ -722,7 +962,7 @@ impl RemoteSessionProcess {
         &mut self,
         request_id: &str,
         command: &[String],
-    ) -> Result<Value, RemoteSessionError> {
+    ) -> Result<RemoteSessionResponseLine, RemoteSessionError> {
         let mut request = build_session_request_line(request_id, command)?;
         request.push('\n');
         if let Err(error) = self.stdin.write_all(request.as_bytes()).await {
@@ -751,16 +991,7 @@ impl RemoteSessionProcess {
                 response.id
             )));
         }
-        if response.ok {
-            Ok(response.data.unwrap_or(Value::Null))
-        } else {
-            Err(RemoteSessionError::CommandFailed(response.error.unwrap_or(
-                RemoteCommandError {
-                    code: "remote_error".to_string(),
-                    message: "Remote helper command failed".to_string(),
-                },
-            )))
-        }
+        Ok(response)
     }
 }
 
@@ -769,7 +1000,9 @@ impl RemoteSessionExecutor for Mutex<RemoteSessionProcess> {
         &'a self,
         request_id: &'a str,
         command: &'a [String],
-    ) -> Pin<Box<dyn Future<Output = Result<Value, RemoteSessionError>> + Send + 'a>> {
+    ) -> Pin<
+        Box<dyn Future<Output = Result<RemoteSessionResponseLine, RemoteSessionError>> + Send + 'a>,
+    > {
         Box::pin(async move { self.lock().await.execute_value(request_id, command).await })
     }
 
@@ -816,10 +1049,27 @@ mod tests {
             &'a self,
             _request_id: &'a str,
             _command: &'a [String],
-        ) -> Pin<Box<dyn Future<Output = Result<Value, RemoteSessionError>> + Send + 'a>> {
+        ) -> Pin<
+            Box<
+                dyn Future<Output = Result<RemoteSessionResponseLine, RemoteSessionError>>
+                    + Send
+                    + 'a,
+            >,
+        > {
             Box::pin(async move {
                 self.execute_count.fetch_add(1, Ordering::SeqCst);
-                self.response.clone()
+                let (data, error) = match self.response.clone() {
+                    Ok(data) => (Some(data), None),
+                    Err(RemoteSessionError::CommandFailed(error)) => (None, Some(error)),
+                    Err(error) => return Err(error),
+                };
+                Ok(RemoteSessionResponseLine {
+                    id: "test".into(),
+                    ok: error.is_none(),
+                    data,
+                    error,
+                    session_routing_running: None,
+                })
             })
         }
 
@@ -885,6 +1135,198 @@ mod tests {
             created_at: 1,
             updated_at: 1,
         }
+    }
+
+    async fn advance_idle(seconds: u64) {
+        // Poll the real reaper before and after advancing the virtual clock.
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(seconds)).await;
+        tokio::task::yield_now().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_session_closes_after_five_minutes_and_reconnects_on_demand() {
+        let starter = BarrierStarter::new();
+        let manager = RemoteSessionManager::with_starter(starter.clone());
+        let request = || manager.execute_value(profile(), None, vec!["status".into()]);
+        request().await.unwrap();
+        advance_idle(299).await;
+        assert_eq!(
+            manager.status("prod").await.state,
+            RemoteSessionState::Ready
+        );
+        assert!(!starter.fast_executor.closed.load(Ordering::SeqCst));
+        advance_idle(6).await;
+        assert!(starter.fast_executor.closed.load(Ordering::SeqCst));
+        assert_eq!(manager.status("prod").await.state, RemoteSessionState::Idle);
+        assert_eq!(starter.starts.load(Ordering::SeqCst), 1);
+        request().await.unwrap();
+        request().await.unwrap();
+        assert_eq!(starter.starts.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            manager.status("prod").await.state,
+            RemoteSessionState::Ready
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn queued_work_is_protected_and_other_hosts_age_independently() {
+        let manager = Arc::new(RemoteSessionManager::with_starter(BarrierStarter::new()));
+        let other = RemoteHostProfile {
+            id: "other".into(),
+            ..profile()
+        };
+        manager.execute_value(other, None, vec![]).await.unwrap();
+        let lease = manager
+            .get_or_start_executor(&profile(), None)
+            .await
+            .unwrap();
+        let activity = lease.activity.clone();
+        let busy = activity.commands.lock().await;
+        let second = manager.clone();
+        let queued =
+            tokio::spawn(async move { second.execute_value(profile(), None, vec![]).await });
+        advance_idle(305).await;
+        assert_eq!(activity.lock().in_flight, 2);
+        assert_eq!(
+            manager.status("other").await.state,
+            RemoteSessionState::Idle
+        );
+        drop(lease);
+        advance_idle(305).await;
+        assert_eq!(activity.lock().in_flight, 1);
+        drop(busy);
+        queued.await.unwrap().unwrap();
+        advance_idle(295).await;
+        assert_eq!(
+            manager.status("prod").await.state,
+            RemoteSessionState::Ready
+        );
+        advance_idle(10).await;
+        assert_eq!(manager.status("prod").await.state, RemoteSessionState::Idle);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn install_only_holds_an_existing_matching_generation() {
+        let starter = BarrierStarter::new();
+        let manager = RemoteSessionManager::with_starter(starter.clone());
+        assert!(manager.hold_for_install(&profile(), None).await.is_none());
+        assert_eq!(starter.starts.load(Ordering::SeqCst), 0);
+        manager
+            .execute_value(profile(), None, vec![])
+            .await
+            .unwrap();
+        let install = manager.hold_for_install(&profile(), None).await.unwrap();
+        advance_idle(305).await;
+        assert!(!starter.fast_executor.closed.load(Ordering::SeqCst));
+        let secret = RemoteConnectionSecret {
+            password: Some("fixture".into()),
+        };
+        assert!(manager
+            .hold_for_install(&profile(), Some(&secret))
+            .await
+            .is_none());
+        manager
+            .execute_value(profile(), Some(secret), vec![])
+            .await
+            .unwrap();
+        advance_idle(250).await;
+        drop(install);
+        advance_idle(55).await;
+        assert_eq!(manager.status("prod").await.state, RemoteSessionState::Idle);
+        assert_eq!(starter.starts.load(Ordering::SeqCst), 2);
+    }
+
+    fn reply(state: &mut SessionActivityState, command: &[&str], json: &str) {
+        let args = command.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        state.record_reply(&args, &parse_session_response_line(json).unwrap());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_session_owned_route_prevents_reaping_even_on_command_failure() {
+        let activity = SessionActivity::default();
+        let mut state = activity.lock();
+        let deadline = state.idle_since + REMOTE_SESSION_IDLE_TIMEOUT;
+        reply(
+            &mut state,
+            &["app-mode", "enter"],
+            r#"{"id":"1","ok":false,"sessionRoutingRunning":true}"#,
+        );
+        assert!(!state.can_reap(deadline));
+        reply(
+            &mut state,
+            &["routing-runtime", "status"],
+            r#"{"id":"2","ok":true,"data":{"running":true},"sessionRoutingRunning":false}"#,
+        );
+        assert!(state.can_reap(deadline));
+    }
+
+    #[test]
+    fn legacy_routes_survive_unrelated_commands_until_stopped() {
+        let activity = SessionActivity::default();
+        let mut state = activity.lock();
+        let deadline = state.idle_since + REMOTE_SESSION_IDLE_TIMEOUT;
+        let ok = r#"{"id":"1","ok":true}"#;
+        for start in [
+            &["routing-runtime", "start"][..],
+            &["app-mode", "enter"],
+            &["routing-config", "set-app", r#"{"enabled":true}"#],
+        ] {
+            reply(&mut state, start, ok);
+            reply(&mut state, &["status"], ok);
+            reply(
+                &mut state,
+                &["routing-config", "set-app", r#"{"enabled":false}"#],
+                ok,
+            );
+            assert!(!state.can_reap(deadline));
+            reply(&mut state, &["routing-runtime", "stop"], ok);
+            assert!(state.can_reap(deadline));
+        }
+        reply(&mut state, &["routing-runtime", "daemon-start"], ok);
+        assert!(state.can_reap(deadline));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn concurrent_device_flows_are_released_individually_or_expire() {
+        let activity = SessionActivity::default();
+        let mut state = activity.lock();
+        let deadline = state.idle_since + REMOTE_SESSION_IDLE_TIMEOUT;
+        let start = ["auth", "start-login", "codex_oauth", "-"];
+        reply(
+            &mut state,
+            &start,
+            r#"{"id":"1","ok":true,"data":{"device_code":"a","expires_in":600}}"#,
+        );
+        reply(
+            &mut state,
+            &start,
+            r#"{"id":"2","ok":true,"data":{"device_code":"b","expires_in":900}}"#,
+        );
+        let poll = ["auth", "poll", "codex_oauth", "a", "-"];
+        reply(&mut state, &poll, r#"{"id":"3","ok":true,"data":null}"#);
+        assert_eq!(state.device_logins.len(), 2);
+        reply(
+            &mut state,
+            &poll,
+            r#"{"id":"4","ok":true,"data":{"id":"account"}}"#,
+        );
+        assert_eq!(state.device_logins.len(), 1);
+        assert!(!state.can_reap(deadline));
+        reply(
+            &mut state,
+            &["auth", "cancel", "codex_oauth", "b"],
+            r#"{"id":"5","ok":true,"data":true}"#,
+        );
+        assert!(state.can_reap(deadline));
+        reply(
+            &mut state,
+            &start,
+            r#"{"id":"6","ok":true,"data":{"device_code":"c","expires_in":600}}"#,
+        );
+        assert!(!state.can_reap(deadline));
+        let after_expiry = state.idle_since + Duration::from_secs(601);
+        assert!(state.can_reap(after_expiry));
     }
 
     #[tokio::test]
@@ -1025,6 +1467,7 @@ mod tests {
             },
             executor: None,
             pending: None,
+            activity: Arc::default(),
         }
     }
 
@@ -1096,6 +1539,7 @@ mod tests {
                 },
                 executor: Some(executor.clone()),
                 pending: None,
+                activity: Arc::default(),
             },
         );
 
@@ -1129,6 +1573,7 @@ mod tests {
                 },
                 executor: Some(executor.clone()),
                 pending: None,
+                activity: Arc::default(),
             },
         );
 
@@ -1169,6 +1614,7 @@ mod tests {
                 },
                 executor: Some(executor.clone()),
                 pending: None,
+                activity: Arc::default(),
             },
         );
 
@@ -1199,6 +1645,7 @@ mod tests {
                 },
                 executor: Some(executor.clone()),
                 pending: None,
+                activity: Arc::default(),
             },
         );
 
@@ -1237,6 +1684,7 @@ mod tests {
                 },
                 executor: Some(executor.clone()),
                 pending: None,
+                activity: Arc::default(),
             },
         );
         assert!(!manager.close_for_identity(&original, None).await);
@@ -1325,6 +1773,7 @@ mod tests {
                 },
                 executor: Some(executor.clone()),
                 pending: None,
+                activity: Arc::default(),
             },
         );
         let changed_profile = RemoteHostProfile {
@@ -1359,6 +1808,7 @@ mod tests {
                 },
                 executor: Some(executor.clone()),
                 pending: None,
+                activity: Arc::default(),
             },
         );
         let equivalent_profile = RemoteHostProfile {

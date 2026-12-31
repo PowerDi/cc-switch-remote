@@ -1028,6 +1028,16 @@ fn routing_state() -> Result<&'static AppState, String> {
     ROUTING_STATE.as_ref().map_err(Clone::clone)
 }
 
+/// Inspect only the proxy owned by this helper, without initializing a database
+/// or probing the host's independently running daemon.
+pub(super) fn session_routing_running() -> bool {
+    #[cfg(feature = "proxy-runtime")]
+    if let Some(Ok(state)) = Lazy::get(&ROUTING_STATE) {
+        return state.proxy_service.running_now().unwrap_or(true);
+    }
+    false
+}
+
 #[cfg(feature = "proxy-runtime")]
 const ROUTING_DAEMON_SERVICE_NAME: &str = "cc-switch-remote-routing.service";
 #[cfg(feature = "proxy-runtime")]

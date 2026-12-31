@@ -15,7 +15,7 @@ pub fn handle_line(line: &str) -> CliServeResponse {
     };
 
     let data = super::run_command(&request.command);
-    if data.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+    let mut response = if data.get("ok").and_then(Value::as_bool).unwrap_or(false) {
         types::serve_ok(request.id, data.get("data").cloned().unwrap_or(Value::Null))
     } else {
         let error = data.get("error").cloned().unwrap_or(Value::Null);
@@ -28,7 +28,9 @@ pub fn handle_line(line: &str) -> CliServeResponse {
             .and_then(Value::as_str)
             .unwrap_or("Remote helper command failed");
         types::serve_err(request.id, code, message)
-    }
+    };
+    response.session_routing_running = super::commands::session_routing_running();
+    response
 }
 
 pub fn run_stdio() -> io::Result<()> {
@@ -59,6 +61,12 @@ mod tests {
 
         assert_eq!(response.id, "1");
         assert!(response.ok);
+        let wire = serde_json::to_value(&response).unwrap();
+        assert_eq!(
+            wire["sessionRoutingRunning"],
+            response.session_routing_running
+        );
+        assert!(wire["data"].get("sessionRoutingRunning").is_none());
         assert!(response.data.expect("data").get("capabilities").is_some());
     }
 

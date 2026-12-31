@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRemotePollingAllowed } from "@/hooks/useRemotePolling";
 import { failoverApi } from "@/lib/api/failover";
 import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
@@ -100,12 +101,13 @@ export function useProviderHealth(
   enabled = true,
 ) {
   const resolved = resolveTargetAndEnabled(targetOrEnabled, enabled);
+  const polling = useRemotePollingAllowed(resolved.target);
   return useQuery({
     queryKey: ["providerHealth", resolved.targetKey, providerId, appType],
     queryFn: () =>
       failoverApi.getProviderHealth(providerId, appType, resolved.target),
     enabled: resolved.enabled && !!providerId && !!appType,
-    refetchInterval: 5000, // 每 5 秒刷新一次
+    refetchInterval: polling ? 5000 : false,
     retry: false,
   });
 }
@@ -203,12 +205,13 @@ export function useCircuitBreakerStats(
   enabled = true,
 ) {
   const resolved = resolveTargetAndEnabled(targetOrEnabled, enabled);
+  const polling = useRemotePollingAllowed(resolved.target);
   return useQuery({
     queryKey: ["circuitBreakerStats", resolved.targetKey, providerId, appType],
     queryFn: () =>
       failoverApi.getCircuitBreakerStats(providerId, appType, resolved.target),
     enabled: resolved.enabled && !!providerId && !!appType,
-    refetchInterval: 5000, // 每 5 秒刷新一次
+    refetchInterval: polling ? 5000 : false,
   });
 }
 

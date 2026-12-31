@@ -1,3 +1,4 @@
+import { useRemotePollingAllowed } from "@/hooks/useRemotePolling";
 import { useCallback, useEffect, useRef } from "react";
 import { focusManager, useQueryClient } from "@tanstack/react-query";
 import { usageApi } from "@/lib/api/usage";
@@ -38,6 +39,7 @@ export function useUsageAutoRefresh({
   enabled = true,
 }: UsageAutoRefreshOptions) {
   const queryClient = useQueryClient();
+  const polling = useRemotePollingAllowed(target);
   const targetKey = getManagementTargetKey(target);
   const pendingSync = useRef<{
     targetKey: string;
@@ -61,7 +63,13 @@ export function useUsageAutoRefresh({
   }, [enabled, target, targetKey]);
 
   useEffect(() => {
-    if (!enabled || !sessionAutoSyncEnabled || refreshIntervalMs <= 0 || paused)
+    if (
+      !polling ||
+      !enabled ||
+      !sessionAutoSyncEnabled ||
+      refreshIntervalMs <= 0 ||
+      paused
+    )
       return;
     let disposed = false;
 
@@ -102,6 +110,7 @@ export function useUsageAutoRefresh({
     };
   }, [
     enabled,
+    polling,
     target,
     targetKey,
     paused,
@@ -112,14 +121,14 @@ export function useUsageAutoRefresh({
   ]);
 
   useEffect(() => {
-    if (!enabled || !rollingRange || paused) return;
+    if (!polling || !enabled || !rollingRange || paused) return;
     const timer = window.setInterval(() => {
       if (focusManager.isFocused()) {
         void queryClient.invalidateQueries({ queryKey: usageKeys.all(target) });
       }
     }, ROLLING_RANGE_REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [enabled, paused, queryClient, rollingRange, target]);
+  }, [enabled, polling, paused, queryClient, rollingRange, target]);
 
   return { syncSessionUsage };
 }

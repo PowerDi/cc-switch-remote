@@ -1,3 +1,4 @@
+import { useRemotePollingAllowed } from "@/hooks/useRemotePolling";
 import { useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { proxyApi } from "@/lib/api/proxy";
@@ -46,11 +47,13 @@ export const proxyKeys = {
 export function useProxyStatusQuery(
   target: ManagementTarget = LOCAL_MANAGEMENT_TARGET,
 ) {
+  const polling = useRemotePollingAllowed(target);
   return useQuery({
     queryKey: proxyKeys.status(target),
     queryFn: () => proxyApi.getProxyStatus(target),
     // 仅在服务运行时轮询
-    refetchInterval: (query) => (query.state.data?.running ? 2000 : false),
+    refetchInterval: (query) =>
+      polling && query.state.data?.running ? 2000 : false,
     // 保持之前的数据，避免闪烁
     placeholderData: (previousData) => previousData,
   });
@@ -63,11 +66,12 @@ export function useProxyTakeoverStatus(
   target: ManagementTarget = LOCAL_MANAGEMENT_TARGET,
   poll = true,
 ) {
+  const polling = useRemotePollingAllowed(target);
   return useQuery({
     queryKey: proxyKeys.takeoverStatus(target),
     queryFn: () => proxyApi.getProxyTakeoverStatus(target),
     enabled: true,
-    refetchInterval: poll ? 2000 : false,
+    refetchInterval: poll && polling ? 2000 : false,
     ...(poll
       ? {}
       : {

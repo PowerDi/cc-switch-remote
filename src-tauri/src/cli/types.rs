@@ -29,6 +29,8 @@ pub struct CliServeResponse {
     pub ok: bool,
     pub data: Option<serde_json::Value>,
     pub error: Option<CliError>,
+    /// Serve-only metadata; not part of the one-shot CLI envelope.
+    pub session_routing_running: bool,
 }
 
 pub fn ok<T: Serialize>(data: T) -> CliEnvelope<T> {
@@ -56,6 +58,7 @@ pub fn serve_ok(id: String, data: serde_json::Value) -> CliServeResponse {
         ok: true,
         data: Some(data),
         error: None,
+        session_routing_running: false,
     }
 }
 
@@ -64,6 +67,7 @@ pub fn serve_err(id: String, code: &str, message: impl Into<String>) -> CliServe
         id,
         ok: false,
         data: None,
+        session_routing_running: false,
         error: Some(CliError {
             code: code.to_string(),
             message: message.into(),

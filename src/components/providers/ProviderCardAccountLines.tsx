@@ -4,6 +4,7 @@ import {
   LOCAL_MANAGEMENT_TARGET,
   getManagementTargetKey,
 } from "@/lib/managementTarget";
+import { useRemotePollingAllowed } from "@/hooks/useRemotePolling";
 import { useTargetQueryIdentityReset } from "@/hooks/useTargetQueryIdentityReset";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -154,11 +155,12 @@ function useCardAccountStatus(
   target: ManagementTarget,
 ) {
   const key = getManagementTargetKey(target);
+  const polling = useRemotePollingAllowed(target);
   const generation = useTargetQueryIdentityReset("all", target, key);
   return useQuery({
     queryKey: ["managed-auth-status", key, generation, provider],
     queryFn: () => authApi.authGetStatus(provider, target),
-    refetchInterval: provider === "xai_oauth" ? 15000 : false,
+    refetchInterval: polling && provider === "xai_oauth" ? 15000 : false,
     staleTime: 30000,
   });
 }

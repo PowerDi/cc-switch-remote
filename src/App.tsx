@@ -171,6 +171,7 @@ import {
   isProviderTargetWorkflowOpen,
 } from "@/lib/managementBusy";
 import { useTargetQueryIdentityReset } from "@/hooks/useTargetQueryIdentityReset";
+import { useRemotePollingOwner } from "@/hooks/useRemotePolling";
 import { useTargetCapability } from "@/hooks/useTargetCapability";
 import {
   remoteApi,
@@ -338,6 +339,7 @@ function App() {
     managementTarget,
     managementTargetKey,
   );
+  useRemotePollingOwner(managementTarget, managementConnectionRevision);
 
   useEffect(() => {
     if (managementTarget.type !== "remote") {

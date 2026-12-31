@@ -1,3 +1,4 @@
+import { useRemotePollingAllowed } from "@/hooks/useRemotePolling";
 import { useRef } from "react";
 import { resolveDisplayUsage, type LastGoodUsage } from "./keepLastGood";
 export * from "./keepLastGood";
@@ -189,12 +190,13 @@ export const useUsageQuery = (
       ? autoQueryInterval * 60 * 1000 // 与刷新间隔保持一致
       : 5 * 60 * 1000; // 默认 5 分钟
 
+  const polling = useRemotePollingAllowed(target);
   const query = useQuery<UsageResult>({
     queryKey: usageScriptResultKey(providerId, appId, target),
     queryFn: async () => usageApi.query(providerId, appId, target),
     enabled: enabled && !!providerId,
     refetchInterval:
-      autoQueryInterval > 0
+      polling && autoQueryInterval > 0
         ? Math.max(autoQueryInterval, 1) * 60 * 1000 // 最小1分钟
         : false,
     refetchIntervalInBackground: true, // 后台也继续定时查询
